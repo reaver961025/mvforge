@@ -1,0 +1,15 @@
+#!/bin/bash
+# gcc del host con sysroot jammy (Ubuntu 22.04, glibc 2.35) y ld.bfd de jammy.
+# Filtra el lld empaquetado de rustc y el plugin LTO del host.
+# JAMMY_ROOT: ruta al rootfs jammy (default: /home/z/my-project/work/jammy)
+J="${JAMMY_ROOT:-/home/z/my-project/work/jammy}"
+BINDIR="$(cd "$(dirname "$0")" && pwd)"
+args=(-B "$BINDIR/jammy-bin" --sysroot=$J)
+for a in "$@"; do
+  case "$a" in
+    -fuse-ld=*) ;;
+    -B*gcc-ld) ;;
+    *) args+=("$a") ;;
+  esac
+done
+exec /usr/bin/gcc "${args[@]}"

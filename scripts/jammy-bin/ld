@@ -1,0 +1,17 @@
+#!/bin/bash
+# ld wrapper: ld.bfd de jammy (binutils 2.38) ejecutado con el loader glibc 2.35.
+# JAMMY_ROOT: ruta al rootfs jammy (default: /home/z/my-project/work/jammy)
+J="${JAMMY_ROOT:-/home/z/my-project/work/jammy}"
+args=()
+skip=0
+for a in "$@"; do
+  if [ "$skip" = "1" ]; then skip=0; continue; fi
+  case "$a" in
+    -plugin) skip=1; continue ;;
+    -plugin-opt*) continue ;;
+    *) args+=("$a") ;;
+  esac
+done
+exec "$J/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+  --library-path "$J/usr/lib/x86_64-linux-gnu" \
+  "$J/usr/bin/x86_64-linux-gnu-ld.bfd" "${args[@]}"

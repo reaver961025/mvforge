@@ -1,0 +1,256 @@
+// Package packager assembles the portable release: a directory holding the
+// taurin runtime, the processed game (www/), platform launchers and docs,
+// compressed into a 7z archive at the requested compression level using the
+// vendored 7zz binary.
+package packager
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Options for the portable bundle.
+type Options struct {
+	// Platform: "linux" or "windows".
+	Platform string
+	// GameTitle is used for directory/launcher naming.
+	GameTitle string
+	// CompressionLevel 0..9 (9 = maximum).
+	CompressionLevel int
+	// RuntimeExe is the path of the taurin executable to place next to www/.
+	RuntimeExe string
+	// RuntimeLibDir (optional) holds libdav1d.so.7 etc. for Linux.
+	RuntimeLibDir string
+	// Readme/License text files (optional, copied verbatim).
+	ReadmeFile  string
+	LicenseFile string
+}
+
+// Result of a packaging run.
+type Result struct {
+	Dir       string // staged release directory
+	Archive   string // .7z path
+	Bytes     int64
+	Files     int
+}
+
+// Find7zz locates the vendored 7zz binary (third_party/7zz/7zz or 7zz.exe).
+func Find7zz() (string, error) {
+	name := "7zz"
+	if runtime.GOOS == "windows" {
+		name = "7zz.exe"
+	}
+	var roots []string
+	if v := os.Getenv("MVFORGE_THIRD_PARTY"); v != "" {
+		roots = append(roots, v)
+	}
+	roots = append(roots, "third_party")
+	if exe, err := os.Executable(); err == nil {
+		d := filepath.Dir(exe)
+		roots = append(roots, filepath.Join(d, "third_party"),
+			filepath.Join(d, "..", "third_party"),
+			filepath.Join(d, "..", "..", "third_party"))
+	}
+	for _, r := range roots {
+		p := filepath.Join(r, "7zz", name)
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p, nil
+		}
+	}
+	// system fallback
+	if p, err := exec.LookPath("7zz"); err == nil {
+		return p, nil
+	}
+	if p, err := exec.LookPath("7z"); err == nil {
+		return p, nil
+	}
+	return "", fmt.Errorf("packager: 7zz no encontrado (third_party/7zz)")
+}
+
+// SanitizeTitle makes a filesystem-safe name from the game title.
+func SanitizeTitle(title string) string {
+	repl := strings.NewReplacer(
+		" ", "_", "/", "_", "\\", "_", ":", "_", "*", "_", "?", "_",
+		`"`, "_", "<", "_", ">", "_", "|", "_", "\n", "", "\r", "",
+	)
+	out := repl.Replace(strings.TrimSpace(title))
+	out = strings.Trim(out, "_")
+	if out == "" {
+		out = "Game"
+	}
+	return out
+}
+
+// Stage copies gameRoot into releaseDir/<name>/www, adds the runtime,
+// launchers and docs. The source project is never modified.
+func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
+	name := SanitizeTitle(o.GameTitle)
+	gameDir := filepath.Join(releaseDir, name)
+	www := filepath.Join(gameDir, "www")
+	if err := copyTree(gameRoot, www); err != nil {
+		return "", fmt.Errorf("packager: copiando www: %w", err)
+	}
+
+	// runtime executable
+	rtName := "taurin"
+	if o.Platform == "windows" {
+		rtName = "taurin.exe"
+	}
+	dst := filepath.Join(gameDir, rtName)
+	if err := copyFile(o.RuntimeExe, dst, 0o755); err != nil {
+		return "", fmt.Errorf("packager: runtime: %w", err)
+	}
+	// runtime libs (libdav1d.so.7 …)
+	if o.Platform == "linux" && o.RuntimeLibDir != "" {
+		if err := copyTree(o.RuntimeLibDir, filepath.Join(gameDir, "lib")); err != nil {
+			return "", fmt.Errorf("packager: lib: %w", err)
+		}
+	}
+
+	// launchers
+	if o.Platform == "linux" {
+		sh := filepath.Join(gameDir, "start.sh")
+		if err := os.WriteFile(sh, []byte(`#!/bin/sh
+# Lanzador generado por mvforge — runtime taurin
+cd "$(dirname "$0")"
+exec ./taurin "$@"
+`), 0o755); err != nil {
+			return "", err
+		}
+	} else {
+		bat := filepath.Join(gameDir, "start.bat")
+		if err := os.WriteFile(bat, []byte(`@echo off
+rem Lanzador generado por mvforge - runtime taurin
+setlocal
+cd /d "%~dp0"
+taurin.exe %*
+endlocal
+`), 0o644); err != nil {
+			return "", err
+		}
+	}
+
+	// docs
+	if o.ReadmeFile != "" {
+		copyFile(o.ReadmeFile, filepath.Join(gameDir, "README.txt"), 0o644)
+	}
+	if o.LicenseFile != "" {
+		copyFile(o.LicenseFile, filepath.Join(gameDir, "LICENSE-taurin.txt"), 0o644)
+	}
+	return gameDir, nil
+}
+
+// Compress7z packs the staged directory into <name>.7z using the vendored
+// 7zz with the given compression level (0..9).
+func Compress7z(gameDir string, level int) (string, error) {
+	exe, err := Find7zz()
+	if err != nil {
+		return "", err
+	}
+	if level < 0 || level > 9 {
+		level = 9
+	}
+	parent := filepath.Dir(gameDir)
+	name := filepath.Base(gameDir)
+	out := filepath.Join(parent, name+".7z")
+	os.Remove(out)
+
+	args := []string{"a", "-t7z",
+		"-mx=" + fmt.Sprint(level),
+		"-m0=lzma2",
+		"-mfb=273",
+		"-ms=on",
+		"--",
+		out, name,
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = parent
+	out8, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("packager: 7z: %w: %s", err, tailN(string(out8), 5))
+	}
+	if _, err := os.Stat(out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// Compress counts files/bytes of the staged release for reporting.
+func Compress(gameDir string) (int, int64) {
+	var n int
+	var size int64
+	_ = filepath.WalkDir(gameDir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n++
+			if i, err := d.Info(); err == nil {
+				size += i.Size()
+			}
+		}
+		return nil
+	})
+	return n, size
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			perm := info.Mode().Perm()
+			if rel == "taurin" || rel == "taurin.exe" || strings.HasSuffix(rel, ".sh") {
+				perm = 0o755
+			}
+			return copyFile(p, target, perm)
+		}
+		return nil // symlinks etc.: skip
+	})
+}
+
+func copyFile(src, dst string, perm os.FileMode) error {
+	if _, err := os.Stat(src); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := out.ReadFrom(in); err != nil { //nolint
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func tailN(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
