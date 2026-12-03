@@ -1,0 +1,32 @@
+[package]
+name = "taurin"
+version = "0.1.0"
+description = "Replacement for RPG Maker MV/MZ Runtime."
+authors = ["choonarine"]
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "taurin_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["image-ico", "image-png"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kira = "0.12.0"
+
+# mvforge patch: AVIF asset decoding, transcoded to PNG for the system WebView
+# (WebKitGTK on older distros — e.g. Ubuntu 22.04 — cannot decode AVIF).
+# Windows WebView2 (Chromium) supports AVIF natively, so the dav1d-backed
+# decoder is only linked on non-Windows targets.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "avif-native"] }
