@@ -125,6 +125,28 @@ func (b *Binary) Version(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// QualityToQuantizer maps a 0..100 quality to the libaom quantizer scale.
+func QualityToQuantizer(q int) int { return qualityToQuantizer(q) }
+
+// qualityToQuantizer maps a 0..100 quality to the libaom quantizer scale
+// (0 = lossless, 63 = worst). q=100 -> 0, q=0 -> 63.
+func qualityToQuantizer(q int) int {
+	if q < 0 {
+		q = 0
+	}
+	if q > 100 {
+		q = 100
+	}
+	qp := (63*(100-q) + 50) / 100
+	if qp < 0 {
+		return 0
+	}
+	if qp > 63 {
+		return 63
+	}
+	return qp
+}
+
 // Convert encodes src to dst using the given options. dst gets a .avif
 // suffix if it has no extension.
 func (b *Binary) Convert(ctx context.Context, src, dst string, o Options) error {
@@ -142,11 +164,15 @@ func (b *Binary) Convert(ctx context.Context, src, dst string, o Options) error 
 		dst += ".avif"
 	}
 
+	qp := qualityToQuantizer(o.Quality)
 	args := []string{
-		"-q", fmt.Sprint(o.Quality),
+		"--min", fmt.Sprint(qp),
+		"--max", fmt.Sprint(qp),
+		"--minalpha", fmt.Sprint(qp),
+		"--maxalpha", fmt.Sprint(qp),
 		"-s", fmt.Sprint(o.Effort),
 		"-y", chroma,
-		"--", src, dst,
+		src, dst,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

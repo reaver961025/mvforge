@@ -25,15 +25,11 @@ func fakeAvifenc(t *testing.T) *avifconv.Binary {
 	// robust: last two args are input/output
 	script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + filepath.Join(dir, "last-args.txt") + "\"\nfor a in \"$@\"; do :; done\n"
 	// simpler: parse args, -- in out
-	script = `#!/bin/sh
+	script = `#!/bin/bash
 printf '%s\n' "$@" > "` + filepath.Join(dir, "last-args.txt") + `"
-in=""; out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--" ]; then in="$a"; fi
-  if [ -n "$in" ] && [ "$a" != "$in" ] && [ -z "$out" ] && [ "$prev" = "$in" ]; then out="$a"; fi
-  prev="$a"
-done
+n=$(( $# - 1 ))
+in="${!n}"
+out="${!#}"
 cp "$in" "$out"
 echo "avifenc(faux) done"
 `
@@ -57,9 +53,19 @@ func TestFakeBinaryConverts(t *testing.T) {
 	}
 	args, _ := os.ReadFile(filepath.Join(b.Dir, "last-args.txt"))
 	got := string(args)
-	for _, want := range []string{"-q", "85", "-s", "4", "-y", "420"} {
+	// quality 85 -> quantizer 9
+	for _, want := range []string{"--min", "9", "--max", "9", "-s", "4", "-y", "420"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args %q missing %q", got, want)
+		}
+	}
+}
+
+func TestQualityQuantizerMapping(t *testing.T) {
+	cases := map[int]int{100: 0, 90: 6, 85: 9, 75: 16, 50: 32, 0: 63}
+	for q, qp := range cases {
+		if got := avifconv.QualityToQuantizer(q); got != qp {
+			t.Errorf("q%d -> qp %d, want %d", q, got, qp)
 		}
 	}
 }
