@@ -107,7 +107,8 @@ fn read_with_image_fallback(path: &Path) -> Option<(PathBuf, Vec<u8>)> {
     };
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str() else {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
                 continue;
             };
             let lowered = name.to_ascii_lowercase();

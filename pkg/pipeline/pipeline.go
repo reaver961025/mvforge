@@ -1,0 +1,422 @@
+// Package pipeline orchestrates the full release build:
+// detect → webview check → stage copy → AVIF conversion → reference rewrite
+// → asset pruning → error-logger injection → taurin runtime → packaging
+// (portable 7z, Windows SFX, deb, AppImage) and install.sh.
+//
+// The source project is never modified: all mutations happen on a staged
+// copy. Progress is reported through a callback so any interface (CLI, TUI,
+// GUI, MCP) can reuse the same core.
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/avifconv"
+	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/errlog"
+	"github.com/reaver961025/mvforge/pkg/installer"
+	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/packager"
+	"github.com/reaver961025/mvforge/pkg/refrewrite"
+	"github.com/reaver961025/mvforge/pkg/taurinrt"
+	"github.com/reaver961025/mvforge/pkg/webviewcheck"
+)
+
+// Event is a progress notification.
+type Event struct {
+	Step    string  // "convert", "rewrite", "prune", "package"...
+	Detail  string  // human-readable detail
+	Progress float64 // 0..1 overall
+	Level   string  // "info" | "warn" | "error"
+}
+
+// Options for a pipeline run.
+type Options struct {
+	ProjectPath string
+	Cfg         config.Config
+	// Platform: "linux" or "windows".
+	Platform string
+	// Formats: subset of portable, sfx (windows), deb, appimage, installsh.
+	Formats []string
+	// OutputDir receives the artifacts.
+	OutputDir string
+	// WorkDir for the staged copy (default: os temp).
+	WorkDir string
+	// Parallelism for AVIF conversion.
+	Parallelism int
+	// Report receives progress events (optional).
+	Report func(Event)
+}
+
+// Result summarizes the whole run.
+type Result struct {
+	Project    *mvproject.Project
+	Webview    *webviewcheck.Result
+	Avif       *AvifSummary
+	Rewrite    *refrewrite.Stats
+	Prune      *assetaudit.Report
+	ErrLog     bool
+	StagingDir string
+	// Staged game (already processed) — reused by the installers.
+	StagedGame string
+	Runtime    *taurinrt.Runtime
+	Artifacts  []Artifact
+}
+
+// Artifact is one produced file.
+type Artifact struct {
+	Kind string // portable7z, sfx, deb, appimage, installsh
+	Path string
+	Size int64
+}
+
+// AvifSummary aggregates conversion results.
+type AvifSummary struct {
+	Converted  int
+	Failed     int
+	OrigBytes  int64
+	AvifBytes  int64
+	Duration   time.Duration
+	Quality    map[string]int // subfolder -> quality used
+}
+
+func (o Options) emit(step, detail string, progress float64) {
+	if o.Report != nil {
+		o.Report(Event{Step: step, Detail: detail, Progress: progress, Level: "info"})
+	}
+}
+
+func (o Options) emitWarn(detail string) {
+	if o.Report != nil {
+		o.Report(Event{Step: "warn", Detail: detail, Level: "warn"})
+	}
+}
+
+// Run executes the full pipeline.
+func Run(ctx context.Context, o Options) (*Result, error) {
+	res := &Result{}
+
+	// 1) detect
+	o.emit("detect", "detectando proyecto…", 0.02)
+	proj, err := mvproject.Detect(o.ProjectPath)
+	if err != nil {
+		return nil, err
+	}
+	res.Project = proj
+	o.emit("detect", fmt.Sprintf("proyecto: %s (%dx%d, título %q)", proj.Root, proj.Width, proj.Height, proj.Title), 0.05)
+
+	// 2) webview check (informational; the pipeline continues regardless)
+	wv := webviewcheck.Check()
+	res.Webview = &wv
+	if !wv.Found {
+		o.emitWarn("webview no encontrado: " + strings.Join(wv.Instructions, " | "))
+	} else if wv.Obsolete {
+		o.emitWarn("webview obsoleto: " + strings.Join(wv.Notes, " | "))
+	}
+
+	// 3) staging copy
+	work := o.WorkDir
+	if work == "" {
+		work, err = os.MkdirTemp("", "mvforge-build-*")
+		if err != nil {
+			return nil, err
+		}
+	}
+	staging := filepath.Join(work, "game")
+	o.emit("stage", "copiando el proyecto a staging…", 0.08)
+	if err := copyTree(proj.Root, staging); err != nil {
+		return nil, fmt.Errorf("pipeline: copiando a staging: %w", err)
+	}
+	res.StagingDir = staging
+	res.StagedGame = staging
+
+	// 4) AVIF conversion
+	if o.Cfg.Avif.Enabled {
+		o.emit("convert", "convirtiendo imágenes a AVIF…", 0.1)
+		bin, err := avifconv.Find(taurinrt.CurrentPlatform(), "amd64")
+		if err != nil {
+			return nil, err
+		}
+		results, err := bin.ConvertTree(ctx, filepath.Join(staging, "img"), o.Parallelism,
+			func(rel string) int { return o.Cfg.Avif.QualityForPath(rel) }, true)
+		if err != nil {
+			return nil, err
+		}
+		sum := &AvifSummary{Quality: map[string]int{}}
+		for _, r := range results {
+			if r.Err != nil {
+				sum.Failed++
+				o.emitWarn(fmt.Sprintf("avif: %s: %v", filepath.Base(r.Src), r.Err))
+				continue
+			}
+			sum.Converted++
+			sum.OrigBytes += r.OrigBytes
+			sum.AvifBytes += r.NewBytes
+			sum.Duration += r.Duration
+			sum.Quality[r.Subfolder] = r.Quality
+		}
+		res.Avif = sum
+		if sum.Failed > 0 {
+			o.emitWarn(fmt.Sprintf("AVIF: %d imágenes fallaron", sum.Failed))
+		}
+		o.emit("convert", fmt.Sprintf("AVIF: %d imágenes (%.1f MB → %.1f MB)",
+			sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.AvifBytes)/1048576), 0.45)
+	} else {
+		o.emit("convert", "conversión AVIF deshabilitada", 0.45)
+	}
+
+	// 5) reference rewrite
+	o.emit("rewrite", "reescribiendo referencias…", 0.5)
+	st, err := refrewrite.Rewrite(staging)
+	if err != nil {
+		return nil, err
+	}
+	res.Rewrite = st
+	for _, note := range st.EnginePatches {
+		o.emit("rewrite", note, 0.52)
+	}
+	if len(st.RemainingRefs) > 0 {
+		o.emitWarn(fmt.Sprintf("quedan %d referencias .png/.jpg en JS (el runtime taurin las resuelve vía fallback .avif)", len(st.RemainingRefs)))
+	}
+
+	// 6) prune
+	if o.Cfg.Prune.Enabled {
+		o.emit("prune", "auditando recursos sin usar…", 0.55)
+		rep, err := assetaudit.Audit(staging, assetaudit.Options{
+			KeepSystemImg: o.Cfg.Prune.KeepSystemImg,
+			KeepGlobs:     o.Cfg.Prune.Keep,
+		})
+		if err != nil {
+			return nil, err
+		}
+		res.Prune = rep
+		n, err := assetaudit.Prune(staging, rep)
+		if err != nil {
+			return nil, err
+		}
+		o.emit("prune", fmt.Sprintf("poda: %s (se eliminaron %d archivos)", rep.Summary(), n), 0.62)
+	}
+
+	// 7) error logger
+	if o.Cfg.ErrorLog.Enabled {
+		o.emit("errlog", "inyectando el logger de errores…", 0.65)
+		if _, err := errlog.Inject(staging); err != nil {
+			return nil, err
+		}
+		res.ErrLog = true
+	}
+
+	// 8) runtime + packaging
+	if err := os.MkdirAll(o.OutputDir, 0o755); err != nil {
+		return nil, err
+	}
+	rt, err := taurinrt.Find(o.Platform)
+	if err != nil {
+		o.emitWarn("runtime taurin no vendored para " + o.Platform + " — solo se empaqueta el juego (sin runtime)")
+		rt = nil
+	}
+	res.Runtime = rt
+
+	formats := o.Formats
+	if len(formats) == 0 {
+		formats = []string{"portable"}
+	}
+	want := func(f string) bool {
+		for _, x := range formats {
+			if x == f || x == "all" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 8a) portable (staging release dir reused by every installer)
+	releaseDir := filepath.Join(work, "release")
+	san := packager.SanitizeTitle(proj.Title)
+	var stagedGame string
+	if rt != nil || true {
+		po := packager.Options{
+			Platform:         o.Platform,
+			GameTitle:        proj.Title,
+			CompressionLevel: o.Cfg.Package.CompressionLevel(),
+		}
+		if rt != nil {
+			po.RuntimeExe = rt.ExePath()
+			po.RuntimeLibDir = filepath.Join(rt.Dir, "lib")
+		} else {
+			po.RuntimeExe = "" // packager requiere exe; usar un stub vacío no — omitir runtime
+		}
+		if po.RuntimeExe == "" {
+			// sin runtime: solo www + launchers no aplican; empaquetamos el juego tal cual
+			stagedGame = staging
+		} else {
+			gd, err := packager.Stage(releaseDir, staging, po)
+			if err != nil {
+				return nil, err
+			}
+			stagedGame = gd
+			res.StagedGame = gd
+		}
+	}
+
+	meta := installer.Meta{
+		Name:        san,
+		Title:       proj.Title,
+		Version:     "1.0.0",
+		ExeName:     taurinrt.ExeName(o.Platform),
+		Description: proj.Title + " (RPG Maker MV, runtime taurin)",
+	}
+
+	if want("portable") {
+		o.emit("package", "comprimiendo bundle portable (7z)…", 0.7)
+		target := stagedGame
+		if target == staging {
+			// sin runtime: copiar www tal cual a un dir release
+			gd := filepath.Join(releaseDir, san)
+			if err := copyTree(staging, filepath.Join(gd, "www")); err != nil {
+				return nil, err
+			}
+			target = gd
+		}
+		archive, err := packager.Compress7z(target, o.Cfg.Package.CompressionLevel())
+		if err != nil {
+			return nil, err
+		}
+		res.Artifacts = append(res.Artifacts, artifact("portable7z", archive))
+		o.emit("package", "portable: "+filepath.Base(archive), 0.8)
+	}
+
+	if want("sfx") && o.Platform == "windows" && stagedGame != staging {
+		o.emit("package", "generando instalador SFX de Windows…", 0.82)
+		seven, err := packager.Find7zz()
+		if err != nil {
+			return nil, err
+		}
+		out := filepath.Join(o.OutputDir, san+"-setup.exe")
+		if _, err := installer.BuildWindowsSFX(stagedGame, meta, out, seven, o.Cfg.Package.CompressionLevel()); err != nil {
+			return nil, err
+		}
+		res.Artifacts = append(res.Artifacts, artifact("sfx", out))
+		o.emit("package", "instalador: "+filepath.Base(out), 0.9)
+	}
+
+	if o.Platform == "linux" && stagedGame != staging {
+		if want("deb") {
+			o.emit("package", "generando .deb…", 0.84)
+			out := filepath.Join(o.OutputDir, san+"_1.0.0_amd64.deb")
+			if _, err := installer.BuildDeb(stagedGame, meta, out); err != nil {
+				return nil, err
+			}
+			res.Artifacts = append(res.Artifacts, artifact("deb", out))
+		}
+		if want("appimage") {
+			o.emit("package", "generando AppImage (squashfs xz)…", 0.88)
+			out := filepath.Join(o.OutputDir, san+"-x86_64.AppImage")
+			if _, err := installer.BuildAppImage(stagedGame, meta, out, "xz"); err != nil {
+				return nil, err
+			}
+			res.Artifacts = append(res.Artifacts, artifact("appimage", out))
+		}
+	}
+
+	// mover artefactos al OutputDir (Compress7z ya escribe junto al staging)
+	for i, a := range res.Artifacts {
+		if filepath.Dir(a.Path) != o.OutputDir {
+			dst := filepath.Join(o.OutputDir, filepath.Base(a.Path))
+			if err := os.Rename(a.Path, dst); err != nil {
+				if err := copyFile(a.Path, dst); err != nil {
+					return nil, err
+				}
+				os.Remove(a.Path)
+			}
+			res.Artifacts[i].Path = dst
+			res.Artifacts[i].Size = fileSize(dst)
+		} else {
+			res.Artifacts[i].Size = fileSize(a.Path)
+		}
+	}
+
+	// install.sh junto al 7z (linux)
+	if o.Platform == "linux" && want("portable") {
+		sh := filepath.Join(o.OutputDir, "install.sh")
+		if err := os.WriteFile(sh, []byte(installer.RenderInstallSh(meta)), 0o755); err != nil {
+			return nil, err
+		}
+		res.Artifacts = append(res.Artifacts, artifact("installsh", sh))
+	}
+
+	sort.Slice(res.Artifacts, func(i, j int) bool { return res.Artifacts[i].Kind < res.Artifacts[j].Kind })
+	o.emit("done", "pipeline completado", 1.0)
+	return res, nil
+}
+
+func artifact(kind, path string) Artifact {
+	return Artifact{Kind: kind, Path: path, Size: fileSize(path)}
+}
+
+func fileSize(p string) int64 {
+	st, err := os.Stat(p)
+	if err != nil {
+		return 0
+	}
+	return st.Size()
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		perm := info.Mode().Perm()
+		base := filepath.Base(p)
+		if base == "taurin" || base == "taurin.exe" || strings.HasSuffix(base, ".sh") {
+			perm = 0o755
+		}
+		return copyFile(p, target, perm)
+	})
+}
+
+func copyFile(src, dst string, perm ...os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	p := os.FileMode(0o644)
+	if len(perm) > 0 {
+		p = perm[0]
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, p)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = io.Copy(out, in)
+	return err
+}

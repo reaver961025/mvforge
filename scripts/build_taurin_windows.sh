@@ -8,8 +8,9 @@ set -e
 cd "$(dirname "$0")/../third_party/taurin/src-tauri"
 
 MINGW="${MINGW_DIR:-/home/z/my-project/work/mingw}"
-if [ -d "$MINGW/bin" ]; then
-  export PATH="$MINGW/bin:$PATH"
+if [ -d "$MINGW/usr/bin" ]; then
+  export PATH="$MINGW/usr/bin:$PATH"
+  export LD_LIBRARY_PATH="$MINGW/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"

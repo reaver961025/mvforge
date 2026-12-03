@@ -78,7 +78,7 @@ struct RpgMakerPackageWindow {
 }
 
 fn rpg_maker_www_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let executable_path = env::current_exe()?;
+    let executable_path = exe_path()?;
     let executable_dir = executable_path.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -99,6 +99,34 @@ fn rpg_maker_www_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     }
 
     Ok(www_dir)
+}
+
+/// exe_path resolves the current executable, falling back to argv[0] when
+/// /proc is unavailable (containers/chroots without procfs).
+/// mvforge patch for robustness in sandboxed environments.
+pub fn exe_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Ok(path) = env::current_exe() {
+        return Ok(path);
+    }
+    if let Some(arg0) = env::args().next() {
+        let mut path = PathBuf::from(&arg0);
+        if !path.is_absolute() {
+            if let Ok(cwd) = env::current_dir() {
+                path = cwd.join(path);
+            }
+        }
+        if path.is_file() {
+            if let Ok(canonical) = path.canonicalize() {
+                return Ok(canonical);
+            }
+            return Ok(path);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "no /proc/self/exe available and argv[0] is not a usable path",
+    )
+    .into())
 }
 
 fn rpg_maker_package(www_dir: &Path) -> Option<RpgMakerPackage> {

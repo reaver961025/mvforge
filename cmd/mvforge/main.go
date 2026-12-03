@@ -1,0 +1,348 @@
+// Command mvforge builds enhanced RPG Maker MV game releases: AVIF image
+// conversion with per-folder quality, reference rewriting, unused-asset
+// pruning, taurin runtime bundling, webview diagnostics, error logging and
+// portable/installer packaging.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/avifconv"
+	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/installer"
+	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/packager"
+	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/taurinrt"
+	"github.com/reaver961025/mvforge/pkg/webviewcheck"
+)
+
+const version = "0.1.0"
+
+const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
+
+Uso:
+  mvforge build    -project DIR [-config FILE] [-platform linux|windows]
+                   [-formats portable,sfx,deb,appimage,all] [-out DIR] [-level 0-9]
+  mvforge check    -project DIR     analiza el proyecto (auditoría de recursos, webview)
+  mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
+  mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
+  mvforge install  -project DIR     instala el juego directamente en este equipo
+  mvforge mcp                       servidor MCP para agentes IA (stdio)
+  mvforge mcp-http [-addr :3333]    servidor MCP sobre HTTP streamable
+  mvforge tui                       interfaz de terminal interactiva
+  mvforge version
+
+Flags globales (antes del subcomando no hace falta; van después):
+  -project   ruta raíz del proyecto RPG Maker MV (contiene index.html, js/, data/, img/)
+  -config    ruta a mvforge.toml (opcional; defaults incorporados)
+  -platform  linux (default) | windows
+  -formats   lista separada por comas: portable,sfx,deb,appimage,installsh,all
+  -out       directorio de salida (default ./dist-cli)
+  -level     compresión 7z 0..9 (default: la de la config, 9)
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	cmd := os.Args[1]
+	args := os.Args[2:]
+
+	switch cmd {
+	case "build":
+		cmdBuild(args)
+	case "check":
+		cmdCheck(args)
+	case "prune":
+		cmdPrune(args)
+	case "convert":
+		cmdConvert(args)
+	case "install":
+		cmdInstall(args)
+	case "version":
+		fmt.Println("mvforge " + version)
+	case "mcp":
+		runMCPServer("stdio", "")
+	case "mcp-http":
+		addr := ":3333"
+		fs := flag.NewFlagSet("mcp-http", flag.ExitOnError)
+		fs.StringVar(&addr, "addr", addr, "dirección HTTP")
+		fs.Parse(args)
+		runMCPServer("http", addr)
+	case "tui":
+		runTUI()
+	default:
+		fmt.Fprintf(os.Stderr, "subcomando desconocido: %s\n\n%s", cmd, usage)
+		os.Exit(2)
+	}
+}
+
+type common struct {
+	project, cfgPath, platform, formats, out string
+	level                                    int
+}
+
+func parseCommon(args []string, withFormats bool) common {
+	fs := flag.NewFlagSet(cmd(), flag.ExitOnError)
+	c := common{platform: "linux", formats: "portable", out: "dist-cli", level: -1}
+	fs.StringVar(&c.project, "project", "", "ruta del proyecto MV")
+	fs.StringVar(&c.cfgPath, "config", "", "ruta a mvforge.toml")
+	fs.StringVar(&c.platform, "platform", c.platform, "linux|windows")
+	if withFormats {
+		fs.StringVar(&c.formats, "formats", c.formats, "portable,sfx,deb,appimage,all")
+	}
+	fs.StringVar(&c.out, "out", c.out, "directorio de salida")
+	fs.IntVar(&c.level, "level", c.level, "nivel de compresión 7z (0..9)")
+	fs.Parse(args)
+	return c
+}
+
+func cmd() string {
+	if len(os.Args) > 1 {
+		return os.Args[1]
+	}
+	return "mvforge"
+}
+
+func loadProject(c common) *mvproject.Project {
+	if c.project == "" {
+		fatal("falta -project (carpeta raíz del juego RPG Maker MV)")
+	}
+	p, err := mvproject.Detect(c.project)
+	if err != nil {
+		fatal("%v", err)
+	}
+	printf("proyecto: %s — %q (%dx%d)", p.Root, p.Title, p.Width, p.Height)
+	return p
+}
+
+func loadCfg(c common) config.Config {
+	cfg, err := config.Load(c.cfgPath)
+	if err != nil {
+		fatal("%v", err)
+	}
+	if c.level >= 0 && c.level <= 9 {
+		switch {
+		case c.level == 0:
+			cfg.Package.Compression = "store"
+		case c.level <= 3:
+			cfg.Package.Compression = "fast"
+		case c.level <= 5:
+			cfg.Package.Compression = "normal"
+		default:
+			cfg.Package.Compression = "max"
+		}
+	}
+	return cfg
+}
+
+func cmdBuild(args []string) {
+	c := parseCommon(args, true)
+	loadProject(c)
+	cfg := loadCfg(c)
+
+	t0 := time.Now()
+	res, err := pipeline.Run(context.Background(), pipeline.Options{
+		ProjectPath: c.project,
+		Cfg:         cfg,
+		Platform:    c.platform,
+		Formats:     strings.Split(c.formats, ","),
+		OutputDir:   c.out,
+		Parallelism: 0,
+		Report: func(e pipeline.Event) {
+			if e.Level == "warn" {
+				printf("[aviso] %s", e.Detail)
+			} else {
+				printf("[%s] %s", e.Step, e.Detail)
+			}
+		},
+	})
+	if err != nil {
+		fatal("build: %v", err)
+	}
+
+	printf("\n=== resumen ===")
+	if res.Avif != nil {
+		printf("avif: %d convertidas, %d fallos, %.1f MB → %.1f MB en %s",
+			res.Avif.Converted, res.Avif.Failed,
+			float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576,
+			res.Avif.Duration.Round(time.Millisecond))
+		qualities := make([]string, 0, len(res.Avif.Quality))
+		for k, v := range res.Avif.Quality {
+			qualities = append(qualities, fmt.Sprintf("%s=%d", k, v))
+		}
+		sort.Strings(qualities)
+		printf("calidad por carpeta: %s", strings.Join(qualities, ", "))
+	}
+	if res.Rewrite != nil {
+		printf("refs: %d archivos reescritos, %d literales .png/.jpg → .avif", res.Rewrite.FilesChanged, res.Rewrite.Replacements)
+	}
+	if res.Prune != nil {
+		printf("poda: %s", res.Prune.Summary())
+	}
+	printf("errorlog: %v", res.ErrLog)
+	if res.Webview != nil {
+		printf("webview: %s", res.Webview.Summary())
+	}
+	printf("\nartefactos:")
+	for _, a := range res.Artifacts {
+		printf("  %-10s %s (%.2f MB)", a.Kind, a.Path, float64(a.Size)/1048576)
+	}
+	printf("tiempo total: %s", time.Since(t0).Round(time.Millisecond))
+}
+
+func cmdCheck(args []string) {
+	c := parseCommon(args, false)
+	proj := loadProject(c)
+	cfg := loadCfg(c)
+
+	wv := webviewcheck.Check()
+	printf("webview: %s", wv.Summary())
+	for _, n := range wv.Notes {
+		printf("  · %s", n)
+	}
+	for _, i := range wv.Instructions {
+		printf("  → %s", i)
+	}
+
+	// runtime
+	if rt, err := taurinrt.Find(c.platform); err == nil {
+		sum, _ := rt.SHA256()
+		printf("runtime taurin (%s): %s (sha256 %s…)", c.platform, rt.ExePath(), sum[:16])
+	} else {
+		printf("runtime taurin (%s): NO vendorizado — %v", c.platform, err)
+	}
+
+	// auditoría (solo lectura)
+	rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{
+		KeepSystemImg: cfg.Prune.KeepSystemImg,
+		KeepGlobs:     cfg.Prune.Keep,
+	})
+	if err != nil {
+		fatal("audit: %v", err)
+	}
+	printf("auditoría: %s", rep.Summary())
+	printf("candidatos a eliminar (primeros 30):")
+	for i, cand := range rep.Candidates {
+		if i >= 30 {
+			printf("  … y %d más", len(rep.Candidates)-30)
+			break
+		}
+		printf("  %s", cand)
+	}
+
+	// imágenes y tamaños
+	imgs := proj.Images()
+	var imgBytes int64
+	for _, f := range imgs {
+		if st, err := os.Stat(f); err == nil {
+			imgBytes += st.Size()
+		}
+	}
+	printf("img: %d imágenes (%.1f MB) — audio: %d archivos", len(imgs), float64(imgBytes)/1048576, len(proj.Audio()))
+}
+
+func cmdPrune(args []string) {
+	c := parseCommon(args, false)
+	proj := loadProject(c)
+	cfg := loadCfg(c)
+	rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{
+		KeepSystemImg: cfg.Prune.KeepSystemImg,
+		KeepGlobs:     cfg.Prune.Keep,
+	})
+	if err != nil {
+		fatal("%v", err)
+	}
+	printf("%s — dry-run (usa 'build' para aplicar sobre el release):", rep.Summary())
+	for _, cand := range rep.Candidates {
+		printf("  %s", cand)
+	}
+}
+
+func cmdConvert(args []string) {
+	c := parseCommon(args, false)
+	proj := loadProject(c)
+	cfg := loadCfg(c)
+	bin, err := avifconv.Find(taurinrt.CurrentPlatform(), "amd64")
+	if err != nil {
+		fatal("%v", err)
+	}
+	if v, err := bin.Version(context.Background()); err == nil {
+		printf("avifenc: %s", v)
+	} else {
+		fatal("el avifenc vendido no funciona en este sistema: %v", err)
+	}
+	res, err := bin.ConvertTree(context.Background(), filepath.Join(proj.Root, "img"), 0,
+		func(rel string) int { return cfg.Avif.QualityForPath(rel) }, false)
+	if err != nil {
+		fatal("%v", err)
+	}
+	var conv, fail int
+	var orig, av int64
+	for _, r := range res {
+		if r.Err != nil {
+			fail++
+			printf("  fallo: %s: %v", filepath.Base(r.Src), r.Err)
+			continue
+		}
+		conv++
+		orig += r.OrigBytes
+		av += r.NewBytes
+	}
+	printf("convertidas: %d (fallos %d) — %.1f MB → %.1f MB (dry: originales intactos)", conv, fail, float64(orig)/1048576, float64(av)/1048576)
+}
+
+func cmdInstall(args []string) {
+	c := parseCommon(args, true)
+	proj := loadProject(c)
+	// instalar directamente: staging + runtime + InstallLocal
+	cfg := loadCfg(c)
+	work, err := os.MkdirTemp("", "mvforge-install-*")
+	if err != nil {
+		fatal("%v", err)
+	}
+	res, err := pipeline.Run(context.Background(), pipeline.Options{
+		ProjectPath: c.project,
+		Cfg:         cfg,
+		Platform:    c.platform,
+		Formats:     []string{},
+		OutputDir:   work,
+		WorkDir:     work,
+	})
+	if err != nil {
+		fatal("install: %v", err)
+	}
+	meta := installer.Meta{
+		Name:    packager.SanitizeTitle(proj.Title),
+		Title:   proj.Title,
+		Version: "1.0.0",
+		ExeName: taurinrt.ExeName(c.platform),
+	}
+	if res.StagedGame == "" || res.StagedGame == res.StagingDir {
+		fatal("install: no hay runtime taurin vendored para %s (ejecuta scripts/build_taurin_%s.sh)", c.platform, c.platform)
+	}
+	dest, err := installer.InstallLocal(res.StagedGame, meta, "")
+	if err != nil {
+		fatal("install: %v", err)
+	}
+	printf("instalado en %s — ejecuta '%s' desde el PATH o búscalo en el menú de aplicaciones.", dest, meta.Name)
+}
+
+func printf(format string, a ...any) {
+	fmt.Printf(format+"\n", a...)
+}
+
+func fatal(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "mvforge: "+format+"\n", a...)
+	os.Exit(1)
+}

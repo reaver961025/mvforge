@@ -77,7 +77,7 @@ pub fn sync_rpg_maker_window_title(window: tauri::Window, title: String) -> Brid
 pub fn mvforge_error_log(level: String, message: String, stack: String) -> BridgeResponse<()> {
     use std::io::Write;
 
-    let log_path = std::env::current_exe()
+    let log_path = crate::runtime::rpg_maker_project::exe_path()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("error.log")))
         .unwrap_or_else(|| std::path::PathBuf::from("error.log"));

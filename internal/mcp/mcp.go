@@ -1,0 +1,261 @@
+// Package mcp implements the MCP server (Model Context Protocol) for AI
+// agents: tools to analyze/build/prune games, plus skills (resources) that
+// teach the agent how to use mvforge.
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/webviewcheck"
+)
+
+const Version = "0.1.0"
+
+// ---------- input/output types ----------
+
+type emptyIn struct{}
+
+type versionOut struct {
+	Version string `json:"version"`
+}
+
+type webviewOut struct {
+	Found        bool     `json:"found"`
+	Version      string   `json:"version,omitempty"`
+	AVIFNative   bool     `json:"avif_native"`
+	Obsolete     bool     `json:"obsolete"`
+	Source       string   `json:"source,omitempty"`
+	Notes        []string `json:"notes"`
+	Instructions []string `json:"instructions"`
+}
+
+type analyzeIn struct {
+	Path string `json:"path" jsonschema:"ruta raíz del proyecto RPG Maker MV"`
+}
+
+type analyzeOut struct {
+	Title       string   `json:"title"`
+	Root        string   `json:"root"`
+	Width       int      `json:"width"`
+	Height      int      `json:"height"`
+	Images      int      `json:"images"`
+	ImageMB     float64  `json:"image_mb"`
+	Audio       int      `json:"audio"`
+	Plugins     []string `json:"plugins"`
+	PruneDryRun []string `json:"prune_dry_run,omitempty"`
+	PruneMB     float64  `json:"prune_mb"`
+}
+
+type buildIn struct {
+	Project  string   `json:"project" jsonschema:"ruta raíz del proyecto MV"`
+	Platform string   `json:"platform,omitempty" jsonschema:"linux o windows (default linux)"`
+	Formats  []string `json:"formats,omitempty" jsonschema:"portable,sfx,deb,appimage,all"`
+	Out      string   `json:"out,omitempty" jsonschema:"directorio de salida (default dist-cli)"`
+	Quality  map[string]int `json:"quality,omitempty" jsonschema:"calidad AVIF por subcarpeta de img (0-100), ej. pictures=75"`
+}
+
+type buildOut struct {
+	Artifacts []artifactOut `json:"artifacts"`
+	Avif      string        `json:"avif_summary"`
+	Prune     string        `json:"prune_summary"`
+	Webview   string        `json:"webview_summary"`
+	ErrLog    bool          `json:"errlog_injected"`
+}
+
+type artifactOut struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	MB   float64 `json:"mb"`
+}
+
+// NewServer builds the mcp.Server with all tools and skills.
+func NewServer() *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "mvforge", Version: Version}, nil)
+
+	addCommonTools(s)
+	addSkills(s)
+	return s
+}
+
+func addCommonTools(s *mcp.Server) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "mvforge_version",
+		Description: "Versión de mvforge.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in emptyIn) (*mcp.CallToolResult, versionOut, error) {
+		return nil, versionOut{Version: Version}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "mvforge_check_webview",
+		Description: "Comprueba el WebView del sistema (WebKitGTK/WebView2): presencia, versión, soporte AVIF nativo y si es obsoleto. Devuelve instrucciones de corrección si falta.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in emptyIn) (*mcp.CallToolResult, webviewOut, error) {
+		r := webviewcheck.Check()
+		return nil, webviewOut{
+			Found: r.Found, Version: r.Version, AVIFNative: r.AVIFSupported,
+			Obsolete: r.Obsolete, Source: r.Source,
+			Notes: r.Notes, Instructions: r.Instructions,
+		}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "mvforge_analyze_project",
+		Description: "Analiza un proyecto RPG Maker MV: título, resolución, plugins, nº de imágenes/audio y qué recursos no usados se eliminarían en un release (dry-run).",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in analyzeIn) (*mcp.CallToolResult, analyzeOut, error) {
+		if in.Path == "" {
+			return nil, analyzeOut{}, fmt.Errorf("falta 'path'")
+		}
+		proj, err := mvproject.Detect(in.Path)
+		if err != nil {
+			return nil, analyzeOut{}, err
+		}
+		out := analyzeOut{
+			Title: proj.Title, Root: proj.Root, Width: proj.Width, Height: proj.Height,
+			Plugins: proj.PluginNames(),
+		}
+		var imgBytes int64
+		for _, f := range proj.Images() {
+			if st, err := os.Stat(f); err == nil {
+				imgBytes += st.Size()
+			}
+		}
+		out.Images = len(proj.Images())
+		out.ImageMB = float64(imgBytes) / 1048576
+		out.Audio = len(proj.Audio())
+		rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{KeepSystemImg: true})
+		if err == nil {
+			out.PruneDryRun = rep.Candidates
+			out.PruneMB = float64(rep.FreedBytes) / 1048576
+			if len(out.PruneDryRun) > 200 {
+				out.PruneDryRun = append(out.PruneDryRun[:200], "…")
+			}
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "mvforge_build",
+		Description: "Construye un release mejorado del juego: convierte img/ a AVIF (calidad configurable por subcarpeta), reescribe referencias, poda recursos sin usar, inyecta el logger de errores y empaqueta con el runtime taurin. Formatos: portable (7z), sfx (instalador Windows), deb, appimage. La operación puede tardar minutos.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in buildIn) (*mcp.CallToolResult, buildOut, error) {
+		if in.Project == "" {
+			return nil, buildOut{}, fmt.Errorf("falta 'project'")
+		}
+		platform := in.Platform
+		if platform == "" {
+			platform = "linux"
+		}
+		formats := in.Formats
+		if len(formats) == 0 {
+			formats = []string{"portable"}
+		}
+		out := in.Out
+		if out == "" {
+			out = "dist-cli"
+		}
+		cfg := config.Default()
+		if len(in.Quality) > 0 {
+			cfg.Avif.Folders = in.Quality
+			if err := cfg.Validate(); err != nil {
+				return nil, buildOut{}, err
+			}
+		}
+		var log []string
+		res, err := pipeline.Run(ctx, pipeline.Options{
+			ProjectPath: in.Project,
+			Cfg:         cfg,
+			Platform:    platform,
+			Formats:     formats,
+			OutputDir:   out,
+			Report: func(e pipeline.Event) {
+				if e.Level == "warn" {
+					log = append(log, "[aviso] "+e.Detail)
+				} else {
+					log = append(log, "["+e.Step+"] "+e.Detail)
+				}
+			},
+		})
+		if err != nil {
+			return nil, buildOut{}, fmt.Errorf("%w; progreso: %s", err, strings.Join(log, " | "))
+		}
+		bo := buildOut{ErrLog: res.ErrLog}
+		for _, a := range res.Artifacts {
+			bo.Artifacts = append(bo.Artifacts, artifactOut{Kind: a.Kind, Path: a.Path, MB: float64(a.Size) / 1048576})
+		}
+		if res.Avif != nil {
+			bo.Avif = fmt.Sprintf("%d convertidas, %d fallos, %.1f MB → %.1f MB",
+				res.Avif.Converted, res.Avif.Failed,
+				float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576)
+		}
+		if res.Prune != nil {
+			bo.Prune = res.Prune.Summary()
+		}
+		if res.Webview != nil {
+			bo.Webview = res.Webview.Summary()
+		}
+		return nil, bo, nil
+	})
+}
+
+// addSkills registers resources under mvforge://skills/ that teach agents
+// how to drive mvforge end-to-end.
+func addSkills(s *mcp.Server) {
+	skills := []struct {
+		slug, name, text string
+	}{
+		{"usage", "Cómo usar mvforge", skillUsage},
+		{"build", "Receta completa de build", skillBuild},
+		{"config", "Configuración TOML y calidad por carpeta", skillConfig},
+		{"troubleshooting", "Diagnóstico (webview, AVIF, sandbox)", skillTroubleshooting},
+	}
+	for _, sk := range skills {
+		sk := sk
+		s.AddResource(&mcp.Resource{
+			URI:         "mvforge://skills/" + sk.slug,
+			Name:        sk.name,
+			MIMEType:    "text/markdown",
+			Description: "Skill mvforge: " + sk.name,
+		}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{
+				Contents: []*mcp.ResourceContents{{
+					URI:      req.Params.URI,
+					MIMEType: "text/markdown",
+					Text:     sk.text,
+				}},
+			}, nil
+		})
+	}
+}
+
+// ServeStdio runs the server on stdio.
+func ServeStdio() error {
+	s := NewServer()
+	return s.Run(context.Background(), &mcp.StdioTransport{})
+}
+
+// ServeHTTP runs the server over streamable HTTP at addr.
+func ServeHTTP(addr string) error {
+	s := NewServer()
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	// health raíz para descubrimiento rápido
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"server": "mvforge", "mcp": "/mcp", "version": Version})
+	})
+	fmt.Printf("mvforge MCP (HTTP streamable) en http://localhost%s/mcp\n", addr)
+	return http.ListenAndServe(addr, mux)
+}
+
+var _ = filepath.Join
