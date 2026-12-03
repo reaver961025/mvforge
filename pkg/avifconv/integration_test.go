@@ -3,6 +3,7 @@ package avifconv_test
 import (
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestRealVendoredAvifenc(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
 	for y := 0; y < 64; y++ {
 		for x := 0; x < 64; x++ {
-			img.SetNRGBA(x, y, *nrgba(byte(x*4), byte(y*4), 200, 255))
+			img.SetNRGBA(x, y, color.NRGBA{R: byte(x * 4), G: byte(y * 4), B: 200, A: 255})
 		}
 	}
 	if err := png.Encode(f, img); err != nil {
@@ -68,8 +69,4 @@ func TestRealVendoredAvifenc(t *testing.T) {
 		t.Fatal("avif vacío")
 	}
 	t.Logf("64x64 png -> avif: %d bytes", st.Size())
-}
-
-func nrgba(r, g, b, a byte) *image.NRGBA {
-	return &image.NRGBA{R: r, G: g, B: b, A: a}
 }
