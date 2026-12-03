@@ -1,0 +1,281 @@
+// Package avifconv converts PNG/JPG images to AVIF using the avifenc
+// binaries vendored under third_party/avifenc/<platform>/.
+//
+// The vendored bundle carries avifenc plus the shared libraries it needs
+// (built against Ubuntu 22.04 / glibc 2.35 so it runs on any newer distro);
+// on Linux the binary is executed with LD_LIBRARY_PATH pointing at the
+// bundled lib/ directory.
+package avifconv
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Binary represents a vendored avifenc installation.
+type Binary struct {
+	// Dir is the platform directory (contains avifenc[.exe] and lib/).
+	Dir string
+	// GOOS/GOArch describe the target ("linux"/"amd64").
+	GOOS   string
+	GOArch string
+}
+
+// Options controls a single conversion.
+type Options struct {
+	// Quality 0..100 (avifenc -q). 100 is near-lossless.
+	Quality int
+	// Effort 0..10 (avifenc -s): 0 slowest/best, 10 fastest.
+	Effort int
+	// Chroma: "" (auto), "444", "422" or "420".
+	Chroma string
+}
+
+// DefaultChroma picks the subsampling from quality: high quality keeps 4:4:4.
+func DefaultChroma(quality int) string {
+	if quality >= 90 {
+		return "444"
+	}
+	return "420"
+}
+
+// ErrNoBinary is returned when the vendored avifenc cannot be located.
+var ErrNoBinary = errors.New("avifconv: no se encontró el binario avifenc vendorizado (third_party/avifenc)")
+
+// PlatformDir returns the directory name for a platform, e.g. "linux-amd64".
+func PlatformDir(goos, goarch string) string {
+	if goos == "windows" {
+		goos = "windows"
+	}
+	return goos + "-" + goarch
+}
+
+// Find locates the vendored avifenc for goos/goarch. Search order:
+// $MVFORGE_THIRD_PARTY/avifenc/<plat>, ./third_party/avifenc/<plat>,
+// <exe dir>/third_party/avifenc/<plat> and two levels up (repo layout).
+func Find(goos, goarch string) (*Binary, error) {
+	name := "avifenc"
+	if goos == "windows" {
+		name = "avifenc.exe"
+	}
+	plat := PlatformDir(goos, goarch)
+
+	var roots []string
+	if v := os.Getenv("MVFORGE_THIRD_PARTY"); v != "" {
+		roots = append(roots, v)
+	}
+	roots = append(roots, "third_party")
+	if exe, err := os.Executable(); err == nil {
+		d := filepath.Dir(exe)
+		roots = append(roots, filepath.Join(d, "third_party"),
+			filepath.Join(d, "..", "third_party"),
+			filepath.Join(d, "..", "..", "third_party"))
+	}
+
+	for _, r := range roots {
+		dir := filepath.Join(r, "avifenc", plat)
+		exe := filepath.Join(dir, name)
+		if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() {
+			return &Binary{Dir: dir, GOOS: goos, GOArch: goarch}, nil
+		}
+	}
+	return nil, ErrNoBinary
+}
+
+// ExePath returns the full path to the avifenc executable.
+func (b *Binary) ExePath() string {
+	name := "avifenc"
+	if b.GOOS == "windows" {
+		name = "avifenc.exe"
+	}
+	return filepath.Join(b.Dir, name)
+}
+
+// command builds the exec.Cmd for a conversion, wiring the bundled lib dir.
+func (b *Binary) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, b.ExePath(), args...)
+	if b.GOOS == "linux" || b.GOOS == "" {
+		libDir := filepath.Join(b.Dir, "lib")
+		if st, err := os.Stat(libDir); err == nil && st.IsDir() {
+			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+libDir)
+		}
+	} else if b.GOOS == "windows" {
+		// DLLs sit next to the exe; avifenc.exe finds them via the working dir.
+		cmd.Dir = b.Dir
+	}
+	return cmd
+}
+
+// Version returns the avifenc version string.
+func (b *Binary) Version(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := b.command(ctx, "--version").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("avifconv: avifenc --version: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Convert encodes src to dst using the given options. dst gets a .avif
+// suffix if it has no extension.
+func (b *Binary) Convert(ctx context.Context, src, dst string, o Options) error {
+	if o.Quality < 0 || o.Quality > 100 {
+		return fmt.Errorf("avifconv: quality %d fuera de rango 0..100", o.Quality)
+	}
+	if o.Effort < 0 || o.Effort > 10 {
+		o.Effort = 4
+	}
+	chroma := o.Chroma
+	if chroma == "" {
+		chroma = DefaultChroma(o.Quality)
+	}
+	if ext := strings.ToLower(filepath.Ext(dst)); ext == "" {
+		dst += ".avif"
+	}
+
+	args := []string{
+		"-q", fmt.Sprint(o.Quality),
+		"-s", fmt.Sprint(o.Effort),
+		"-y", chroma,
+		"--", src, dst,
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	out, err := b.command(ctx, args...).CombinedOutput()
+	if err != nil {
+		os.Remove(dst)
+		return fmt.Errorf("avifconv: %s: %w: %s", filepath.Base(src), err, tailLines(string(out), 6))
+	}
+	st, err := os.Stat(dst)
+	if err != nil || st.Size() == 0 {
+		os.Remove(dst)
+		return fmt.Errorf("avifconv: salida vacía para %s", filepath.Base(src))
+	}
+	return nil
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
+
+// Result records one conversion.
+type Result struct {
+	Src, Dst         string
+	OrigBytes        int64
+	NewBytes         int64
+	Subfolder        string // img/<subfolder>/… of Src
+	Quality          int
+	Err              error
+	Duration         time.Duration
+}
+
+type job struct {
+	idx  int
+	path string
+}
+
+// ConvertTree converts every PNG/JPG under imgDir into an .avif next to it.
+// qualityFor receives the path relative to imgDir ("pictures/Scene1.png")
+// and returns the quality to use. Existing .avif files are skipped (reported
+// with no error). Conversion runs with parallelism workers; origDelete
+// controls whether the source PNG/JPG is removed after success.
+func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int, qualityFor func(rel string) int, origDelete bool) ([]Result, error) {
+	if parallelism < 1 {
+		parallelism = runtime.NumCPU()
+	}
+	var files []string
+	err := filepath.WalkDir(imgDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			e := strings.ToLower(filepath.Ext(p))
+			if e == ".png" || e == ".jpg" || e == ".jpeg" {
+				files = append(files, p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]Result, len(files))
+	jobs := make(chan job)
+	var wg sync.WaitGroup
+	for w := 0; w < parallelism; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				results[j.idx] = b.convertOne(ctx, imgDir, j.path, qualityFor, origDelete)
+			}
+		}()
+	}
+	for i, f := range files {
+		jobs <- job{idx: i, path: f}
+	}
+	close(jobs)
+	wg.Wait()
+	return results, nil
+}
+
+func (b *Binary) convertOne(ctx context.Context, imgDir, p string, qualityFor func(rel string) int, origDelete bool) Result {
+	rel, _ := filepath.Rel(imgDir, p)
+	dst := strings.TrimSuffix(p, filepath.Ext(p)) + ".avif"
+	r := Result{Src: p, Dst: dst, Subfolder: subfolder(rel), Quality: qualityFor(filepath.ToSlash(rel))}
+	if st, err := os.Stat(p); err == nil {
+		r.OrigBytes = st.Size()
+	}
+	if _, err := os.Stat(dst); err == nil { // already converted: skip
+		if st, err := os.Stat(dst); err == nil {
+			r.NewBytes = st.Size()
+		}
+		return r
+	}
+	t0 := time.Now()
+	if err := b.Convert(ctx, p, dst, Options{Quality: r.Quality}); err != nil {
+		r.Err = err
+	} else {
+		if st, err := os.Stat(dst); err == nil {
+			r.NewBytes = st.Size()
+		}
+		if origDelete {
+			os.Remove(p)
+		}
+	}
+	r.Duration = time.Since(t0)
+	return r
+}
+
+func subfolder(rel string) string {
+	if i := strings.Index(rel, string(filepath.Separator)); i > 0 {
+		return rel[:i]
+	}
+	if i := strings.Index(rel, "/"); i > 0 {
+		return rel[:i]
+	}
+	return ""
+}
+
+func indexOf(list []string, v string) int {
+	for i, s := range list {
+		if s == v {
+			return i
+		}
+	}
+	return -1
+}
