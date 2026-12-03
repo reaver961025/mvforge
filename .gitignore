@@ -1,0 +1,21 @@
+# Go
+*.test
+*.out
+/bin/
+dist-cli/
+
+# Rust / taurin build artifacts
+third_party/taurin/src-tauri/target/
+third_party/taurin/src-tauri/gen/
+
+# Node
+node_modules/
+
+# Local builds and scratch
+/build/
+*.log
+.DS_Store
+
+# Keep the vendored prebuilt runtimes (taurin-bin, avifenc, 7zz, sfx,
+# appimage, squashfs) — they are part of the offline-capable bundle.
+!third_party/taurin-bin/
