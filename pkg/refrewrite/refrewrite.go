@@ -58,7 +58,8 @@ func Rewrite(root string) (*Stats, error) {
 		}
 	}
 
-	// 2) literal rewrites across js/, data/ and index.html
+	// 2) literal rewrites across js/, data/ and index.html.
+	rw := newLiteralRewriter(names)
 	targets := collectTargets(root)
 	for _, f := range targets {
 		b, err := os.ReadFile(f)
@@ -66,7 +67,7 @@ func Rewrite(root string) (*Stats, error) {
 			return nil, err
 		}
 		src := string(b)
-		out, n := rewriteLiterals(src, names)
+		out, n := rw.rewrite(src)
 		// engine suffix pattern inside any file (covers plugins that copy the
 		// core loader, e.g. request/reserve variants in plugin code)
 		out, patched := patchEngineLoader(out)
@@ -147,11 +148,13 @@ func collectTargets(root string) []string {
 // present in names. Names are treated as whole tokens (delimited by quotes,
 // whitespace or punctuation) and matched case-insensitively to survive games
 // authored on Windows.
-func rewriteLiterals(src string, names map[string]bool) (string, int) {
+// rewriteLiteralsRegex is the retired regex implementation, kept ONLY as the
+// test oracle that the literalRewriter must match exactly (see
+// refrewrite_test.go).
+func rewriteLiteralsRegex(src string, names map[string]bool) (string, int) {
 	if len(names) == 0 {
 		return src, 0
 	}
-	// Build one big alternation of quoted names, longest first.
 	list := make([]string, 0, len(names))
 	for n := range names {
 		list = append(list, n)
@@ -166,26 +169,167 @@ func rewriteLiterals(src string, names map[string]bool) (string, int) {
 		sb.WriteString(regexp.QuoteMeta(n))
 	}
 	sb.WriteString(`)\.(png|jpe?g)(["'\s)\]},;:]|$)`)
-
 	re := regexp.MustCompile(sb.String())
 	count := 0
 	out := re.ReplaceAllStringFunc(src, func(m string) string {
 		count++
-		// m = prefix(1 char) + Name + .ext + optional trailing delimiter
-		rest := m[1:]
-		dot := strings.LastIndex(rest, ".")
-		extLen := 4 // ".png" / ".jpg"
-		if strings.HasPrefix(rest[dot:], ".jpeg") {
-			extLen = 5
-		}
-		name := rest[:dot]
-		trail := ""
-		if dot+extLen < len(rest) { // a trailing delimiter char was consumed
-			trail = rest[dot+extLen:]
-		}
-		return m[:1] + name + ".avif" + trail
+		// submatches: 1=prefix, 2=name, 3=ext, 4=trailer ("" when $ matched)
+		g := re.FindStringSubmatch(m)
+		return g[1] + g[2] + ".avif" + g[4]
 	})
 	return out, count
+}
+
+// literalRewriter rewrites Name.(png|jpg|jpeg) → Name.avif without regex.
+// The previous implementation built one giant regex with an alternation per
+// AVIF name (thousands on big games): RE2 matching cost grows with the regex
+// program size, so rewriting a real project took many minutes of CPU. This
+// scanner instead looks for the rare extension occurrences and validates the
+// preceding name against the known base names — linear in the file size.
+//
+// Delimiters mirror the semantics of the retired regex:
+//
+//	(?i)(["'/=,(\s:])(NAME)\.(png|jpe?g)(["'\s)\]},;:]|$)
+//
+// Case-insensitivity is ASCII-only (RPG Maker asset names are ASCII; the old
+// regex folded Unicode too, an irrelevant difference in practice).
+type literalRewriter struct {
+	names   map[string]bool // ascii-lowered base names
+	maxName int             // longest name (bytes): caps the prefix back-scan
+}
+
+func newLiteralRewriter(names map[string]bool) *literalRewriter {
+	low := make(map[string]bool, len(names))
+	max := 0
+	for n := range names {
+		low[asciiLower(n)] = true
+		if len(n) > max {
+			max = len(n)
+		}
+	}
+	return &literalRewriter{names: low, maxName: max}
+}
+
+// exts longest-first so that ".jpeg" wins the tie with ".jpg" at the same dot.
+var exts = []string{".jpeg", ".png", ".jpg"}
+
+func isPrefixDelim(c byte) bool {
+	switch c {
+	case '"', '\'', '/', '=', ',', '(', ':':
+		return true
+	}
+	return isSpaceByte(c)
+}
+
+func isTrailerDelim(c byte) bool {
+	switch c {
+	case '"', '\'', ')', ']', '}', ',', ';', ':':
+		return true
+	}
+	return isSpaceByte(c)
+}
+
+func isSpaceByte(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
+	}
+	return false
+}
+
+func asciiLower(s string) string {
+	has := false
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			has = true
+			break
+		}
+	}
+	if !has {
+		return s
+	}
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
+}
+
+// rewrite returns src with every matching literal rewritten and the count.
+func (rw *literalRewriter) rewrite(src string) (string, int) {
+	if rw == nil || len(rw.names) == 0 {
+		return src, 0
+	}
+	low := asciiLower(src)
+	count := 0
+	var out []byte
+	pos := 0
+	i := 0
+	for i < len(low) {
+		// next extension occurrence across all exts (earliest position,
+		// longest wins on ties)
+		dot, extLen := -1, 0
+		for _, e := range exts {
+			if j := strings.Index(low[i:], e); j >= 0 {
+				if dot == -1 || i+j < dot {
+					dot, extLen = i+j, len(e)
+				}
+			}
+		}
+		if dot == -1 {
+			break
+		}
+		extEnd := dot + extLen
+		matched := false
+		// The retired regex required a prefix delimiter immediately before
+		// the name and picked the leftmost start whose name is in the set.
+		// Names may contain delimiter chars themselves (e.g. "bg forest 2"),
+		// so walk back over every delimiter within maxName bytes and take
+		// the furthest-back one whose candidate name matches.
+		start := dot - rw.maxName
+		if start < 0 {
+			start = 0
+		}
+		// prefix candidates cannot reach into already-consumed text: matches
+		// are non-overlapping (the previous match's trailer is gone).
+		lo := start - 1
+		if pos > lo {
+			lo = pos
+		}
+		for s := dot - 1; s >= lo; s-- {
+			if s < 0 {
+				break // no prefix delimiter available → no match
+			}
+			if !isPrefixDelim(low[s]) {
+				continue
+			}
+			name := low[s+1 : dot]
+			if name != "" && rw.names[name] {
+				if extEnd >= len(low) || isTrailerDelim(low[extEnd]) {
+					matched = true
+				}
+				break
+			}
+		}
+		if !matched {
+			i = extEnd
+			continue
+		}
+		count++
+		out = append(out, src[pos:dot]...)
+		out = append(out, ".avif"...)
+		if extEnd < len(low) && isTrailerDelim(low[extEnd]) {
+			out = append(out, src[extEnd]) // preserve the consumed delimiter
+			pos = extEnd + 1
+		} else {
+			pos = extEnd
+		}
+		i = pos
+	}
+	out = append(out, src[pos:]...)
+	return string(out), count
 }
 
 // scanRemaining reports leftover .png/.jpg string literals in JS (excluding
