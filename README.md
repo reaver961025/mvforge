@@ -32,7 +32,15 @@ mvforge build -project /ruta/al/juego -platform linux -formats portable,deb,appi
   `mvforge_check_webview`, `mvforge_version`) y **skills** como recursos
   (`mvforge://skills/{usage,build,config,troubleshooting}`) que enseñan al
   agente a usar la herramienta.
-- **GUI**: plan Wails v3 + Svelte (`cmd/mvforge-gui` — pendiente, ver ROADMAP).
+- **GUI**: `mvforge-gui` — Wails v3.1 + Svelte 5. Binario nativo para Linux
+  (backend **purego**: GTK3 + WebKit2GTK 4.1 por dlopen, sin cgo, funciona en
+  Ubuntu 22.04) y Windows (WebView2), más un modo navegador de respaldo (Go
+  puro). El frontend (Svelte) y la API HTTP+SSE (`internal/guiapi`) son
+  idénticos en ambos modos. Compilación:
+  - navegador: `go build ./cmd/mvforge-gui`
+  - wails Linux: `CGO_ENABLED=0 go build -tags "wails,purego,gtk3" -o mvforge-gui-wails ./cmd/mvforge-gui`
+  - wails Windows (cross desde Linux, requiere mingw-w64):
+    `CGO_ENABLED=1 GOOS=windows CC=x86_64-w64-mingw32-gcc go build -tags wails -o mvforge-gui.exe ./cmd/mvforge-gui`
 
 ## Configuración (`mvforge.toml`, opcional)
 
