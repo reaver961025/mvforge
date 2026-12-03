@@ -182,60 +182,58 @@ func collectAssets(root string) []string {
 }
 
 // matchNames returns which base names appear in the corpus (substring match,
-// case-insensitive). Names are sorted longest-first so longer names win when
-// one is a prefix of another (irrelevant for membership but deterministic).
+// case-insensitive). The corpus is lowercased once and names are matched as
+// case-sensitive literal alternations, which RE2 compiles into a fast
+// linear-time automaton (case-insensitive (?i) matching over tens of MB of
+// JSON is orders of magnitude slower).
 func matchNames(corpus string, names map[string][]string) map[string]bool {
 	list := make([]string, 0, len(names))
+	lowerOf := map[string]string{} // lowered -> original
 	for n := range names {
 		if n == "" {
 			continue
 		}
-		list = append(list, n)
+		ln := strings.ToLower(n)
+		lowerOf[ln] = n
+		list = append(list, ln)
 	}
 	if len(list) == 0 {
 		return nil
 	}
-	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	sort.Strings(list) // deterministic
 
+	lowerCorpus := strings.ToLower(corpus)
+	used := matchLiterals(lowerCorpus, list, lowerOf)
+	return used
+}
+
+// matchLiterals runs the (possibly huge) literal alternation over corpus.
+func matchLiterals(lowerCorpus string, list []string, lowerOf map[string]string) map[string]bool {
 	var sb strings.Builder
-	sb.WriteString(`(?i)`)
 	for i, n := range list {
 		if i > 0 {
 			sb.WriteString("|")
 		}
 		sb.WriteString(regexp.QuoteMeta(n))
 	}
-	// Huge alternations compile fine in RE2; guard anyway.
 	re, err := regexp.Compile(sb.String())
 	if err != nil {
-		// fallback: one-by-one Contains
+		// fallback: one-by-one Contains (slow but correct)
 		used := map[string]bool{}
-		lower := strings.ToLower(corpus)
 		for _, n := range list {
-			if strings.Contains(lower, strings.ToLower(n)) {
-				used[n] = true
+			if strings.Contains(lowerCorpus, n) {
+				used[lowerOf[n]] = true
 			}
 		}
 		return used
 	}
 	used := map[string]bool{}
-	for _, m := range re.FindAllString(corpus, -1) {
-		used[m] = true
-	}
-	// FindAllString returns the matched text; map it back case-insensitively.
-	// (The alternation is over exact names, so a (?i) match of "iconset"
-	// corresponds to the name "IconSet".) Rebuild via lower-cased lookup:
-	lower := map[string]string{}
-	for _, n := range list {
-		lower[strings.ToLower(n)] = n
-	}
-	out := map[string]bool{}
-	for m := range used {
-		if n, ok := lower[strings.ToLower(m)]; ok {
-			out[n] = true
+	for _, m := range re.FindAllString(lowerCorpus, -1) {
+		if n, ok := lowerOf[m]; ok {
+			used[n] = true
 		}
 	}
-	return out
+	return used
 }
 
 func relTo(root, p string) string {

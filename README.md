@@ -1,0 +1,87 @@
+# mvforge
+
+**Builds de releases mejorados para juegos RPG Maker MV** — una sola herramienta
+que convierte los gráficos a AVIF, reescribe todas las referencias, poda los
+recursos sin usar, cambia el runtime de NW.js a **taurin** (Rust/Tauri) e
+empaqueta todo con la máxima compresión, con detección de WebView y logging de
+errores en producción.
+
+```
+mvforge build -project /ruta/al/juego -platform linux -formats portable,deb,appimage
+```
+
+## Qué hace (pipeline)
+
+| Paso | Detalle |
+| --- | --- |
+| **Detección** | Reconoce proyectos MV (raíz o `www/`), título, resolución, plugins. |
+| **AVIF** | Convierte PNG/JPG de `img/` a AVIF con **calidad configurable por subcarpeta** (default: 100 en todo, `pictures` 75). Usa el `avifenc` vendorizado (aom). |
+| **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` en `data/*.json`, `js/**` e `index.html` (cubre plugins de terceros como Yanfly), y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
+| **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) y los elimina **del release** — el proyecto original nunca se toca. |
+| **Error log** | Inyecta `MVForgeErrorLogger.js` (+ bootstrap en `index.html`): captura `window.onerror`, promesas rechazadas, `SceneManager.catchException`, `Graphics.printError` y fallos de Bitmap **con stacktrace completo**, y escribe `error.log` junto al ejecutable vía el comando `mvforge_error_log` del runtime taurin. |
+| **WebView** | Diagnóstico del sistema: WebKitGTK 4.1 (Linux) / WebView2 (Windows), versión, obsolescencia (mín. 2.40) y soporte **AVIF nativo** con instrucciones de instalación/compilación si falta. |
+| **Runtime** | Empaqueta el binario **taurin** vendorizado (Linux: glibc ≤ 2.34 → Ubuntu 22.04+; Windows: WebView2). En Linux incluye `lib/libdav1d.so.7` y **transcodifica AVIF→PNG al vuelo** si el WebKitGTK del usuario no soporta AVIF (Ubuntu 22.04). |
+| **Empaquetado** | Portable **7z LZMA2 -mx=9**, instalador **SFX de Windows** (autoextraíble con shortcut + registro de desinstalación), **.deb** (pure Go), **AppImage** (squashfs-xz), e `install.sh`. |
+
+## Interfaces
+
+- **CLI**: `mvforge build|check|prune|convert|install|version`
+- **TUI**: `mvforge tui` (bubbletea)
+- **MCP**: `mvforge mcp` (stdio) · `mvforge mcp-http -addr :3333`
+  (HTTP streamable) — tools (`mvforge_build`, `mvforge_analyze_project`,
+  `mvforge_check_webview`, `mvforge_version`) y **skills** como recursos
+  (`mvforge://skills/{usage,build,config,troubleshooting}`) que enseñan al
+  agente a usar la herramienta.
+- **GUI**: plan Wails v3 + Svelte (`cmd/mvforge-gui` — pendiente, ver ROADMAP).
+
+## Configuración (`mvforge.toml`, opcional)
+
+```toml
+[avif]
+default_quality = 100
+effort = 4
+[avif.folders]        # calidad por subcarpeta de img/
+pictures = 75
+
+[prune]
+enabled = true
+keep_system_img = true
+keep = []             # p.ej. "img/ui/**"
+
+[package]
+compression = "max"   # store|fast|normal|max
+```
+
+## Sin conexión (offline)
+
+El repositorio vendoriza **todo**:
+- `vendor/` — dependencias Go (`go build -mod=vendor` funciona sin red).
+- `third_party/taurin/` — fuente del runtime (parcheado por mvforge).
+- `third_party/taurin-bin/{linux,windows}/` — runtimes precompilados.
+- `third_party/avifenc/` — avifenc + librerías (Ubuntu 22.04+).
+- `third_party/{7zz,sfx,appimage,squashfs}/` — 7-Zip, módulo SFX (compilado
+  del LZMA SDK oficial), runtime AppImage y mksquashfs.
+
+Recompilar taurin: `scripts/build_taurin_linux.sh` (sysroot Ubuntu 22.04),
+`scripts/build_taurin_windows.sh` (cross mingw-w64).
+
+## Tests
+
+```sh
+go test ./...        # unitarios + integración (fixture + binarios reales vendorizados)
+```
+
+Cubren: detección de proyecto, config, reescritura de referencias, auditoría
+de recursos, conversión (avifenc real), inyección del logger, parser ELF de
+NEEDED (contra el WebKitGTK real de Ubuntu 22.04), pipeline completo, .deb,
+SFX de Windows y AppImage (generaciones reales), y servidor MCP (cliente
+in-memory sobre el SDK oficial).
+
+## Notas
+
+- El objetivo de tamaño se logra combinando AVIF (img −79% en Claire's Quest),
+  poda (−658 MB de RTP de audio sin usar en ese juego) y LZMA2/squashfs-xz.
+- En sandboxes/restricciones de kernel, WebKitGTK puede fallar al arrancar
+  JavaScriptCore (Gigacage); en un escritorio normal (Ubuntu 22.04) funciona.
+- Licencias: código propio MIT; taurin BSD-3 (vendorizado); 7-Zip LGPL;
+  avifenc/libaom BSD-2; AppImage runtime MIT.
