@@ -30,3 +30,8 @@ kira = "0.12.0"
 # decoder is only linked on non-Windows targets.
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "avif-native"] }
+
+# mvforge: patched tauri-build (fixes target-dir resolution with newer cargo
+# build-dir layouts, which broke the x86_64-pc-windows-gnu cross build).
+[patch.crates-io]
+tauri-build = { path = "../patched/tauri-build" }

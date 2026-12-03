@@ -110,6 +110,15 @@ func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 			})
 		}
 	}
+	if r.Platform == "windows" {
+		// DLLs auxiliares (WebView2Loader.dll) junto al exe.
+		dlls, _ := filepath.Glob(filepath.Join(r.Dir, "*.dll"))
+		for _, dll := range dlls {
+			if err := copyFile(dll, filepath.Join(dstDir, filepath.Base(dll)), 0o644); err != nil {
+				return "", fmt.Errorf("taurinrt: %w", err)
+			}
+		}
+	}
 	return dst, nil
 }
 

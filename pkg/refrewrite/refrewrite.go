@@ -26,10 +26,10 @@ import (
 
 // Stats summarizes a rewrite run.
 type Stats struct {
-	FilesChanged  int
-	Replacements  int
-	EnginePatches []string
-	RemainingRefs []string // file:line:text of leftover .png/.jpg references (informational)
+	FilesChanged  int      `json:"files_changed"`
+	Replacements  int      `json:"replacements"`
+	EnginePatches []string `json:"engine_patches"`
+	RemainingRefs []string `json:"remaining_refs"` // file:line:text of leftover .png/.jpg references (informational)
 }
 
 // Rewrite applies all reference rewrites to the project rooted at root.

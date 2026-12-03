@@ -32,10 +32,10 @@ import (
 
 // Event is a progress notification.
 type Event struct {
-	Step    string  // "convert", "rewrite", "prune", "package"...
-	Detail  string  // human-readable detail
-	Progress float64 // 0..1 overall
-	Level   string  // "info" | "warn" | "error"
+	Step     string  `json:"step"`     // "convert", "rewrite", "prune", "package"...
+	Detail   string  `json:"detail"`   // human-readable detail
+	Progress float64 `json:"progress"` // 0..1 overall
+	Level    string  `json:"level"`    // "info" | "warn" | "error"
 }
 
 // Options for a pipeline run.
@@ -58,34 +58,33 @@ type Options struct {
 
 // Result summarizes the whole run.
 type Result struct {
-	Project    *mvproject.Project
-	Webview    *webviewcheck.Result
-	Avif       *AvifSummary
-	Rewrite    *refrewrite.Stats
-	Prune      *assetaudit.Report
-	ErrLog     bool
-	StagingDir string
-	// Staged game (already processed) — reused by the installers.
-	StagedGame string
-	Runtime    *taurinrt.Runtime
-	Artifacts  []Artifact
+	Project    *mvproject.Project    `json:"project"`
+	Webview    *webviewcheck.Result  `json:"webview"`
+	Avif       *AvifSummary          `json:"avif"`
+	Rewrite    *refrewrite.Stats     `json:"rewrite"`
+	Prune      *assetaudit.Report    `json:"prune"`
+	ErrLog     bool                  `json:"errlog"`
+	StagingDir string                `json:"staging_dir"`
+	StagedGame string                `json:"staged_game"`
+	Runtime    *taurinrt.Runtime     `json:"-"`
+	Artifacts  []Artifact            `json:"artifacts"`
 }
 
 // Artifact is one produced file.
 type Artifact struct {
-	Kind string // portable7z, sfx, deb, appimage, installsh
-	Path string
-	Size int64
+	Kind string `json:"kind"` // portable7z, sfx, deb, appimage, installsh
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 // AvifSummary aggregates conversion results.
 type AvifSummary struct {
-	Converted  int
-	Failed     int
-	OrigBytes  int64
-	AvifBytes  int64
-	Duration   time.Duration
-	Quality    map[string]int // subfolder -> quality used
+	Converted int           `json:"converted"`
+	Failed    int           `json:"failed"`
+	OrigBytes int64         `json:"orig_bytes"`
+	AvifBytes int64         `json:"avif_bytes"`
+	Duration  time.Duration `json:"duration_ms"`
+	Quality   map[string]int `json:"quality"` // subfolder -> quality used
 }
 
 func (o Options) emit(step, detail string, progress float64) {
@@ -251,6 +250,11 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		if rt != nil {
 			po.RuntimeExe = rt.ExePath()
 			po.RuntimeLibDir = filepath.Join(rt.Dir, "lib")
+			if o.Platform == "windows" {
+				// WebView2Loader.dll y demás DLLs junto al exe
+				dlls, _ := filepath.Glob(filepath.Join(rt.Dir, "*.dll"))
+				po.RuntimeExtras = dlls
+			}
 		} else {
 			po.RuntimeExe = "" // packager requiere exe; usar un stub vacío no — omitir runtime
 		}

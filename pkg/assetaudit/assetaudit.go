@@ -25,15 +25,15 @@ import (
 // Report is the audit outcome.
 type Report struct {
 	// Candidates are paths (relative to the game root) that appear unused.
-	Candidates []string
+	Candidates []string `json:"candidates"`
 	// FreedBytes is the total size of the candidates.
-	FreedBytes int64
+	FreedBytes int64 `json:"freed_bytes"`
 	// Scanned counts the asset files examined.
-	Scanned int
+	Scanned int `json:"scanned"`
 	// Referenced counts assets found in the corpus.
-	Referenced int
+	Referenced int `json:"referenced"`
 	// CorpusBytes is the size of the scanned reference text.
-	CorpusBytes int64
+	CorpusBytes int64 `json:"corpus_bytes"`
 }
 
 // Options configures the audit.

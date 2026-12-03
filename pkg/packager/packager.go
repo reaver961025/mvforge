@@ -26,6 +26,9 @@ type Options struct {
 	RuntimeExe string
 	// RuntimeLibDir (optional) holds libdav1d.so.7 etc. for Linux.
 	RuntimeLibDir string
+	// RuntimeExtras (optional) are files copied alongside the runtime
+	// executable (e.g. WebView2Loader.dll for Windows).
+	RuntimeExtras []string
 	// Readme/License text files (optional, copied verbatim).
 	ReadmeFile  string
 	LicenseFile string
@@ -109,6 +112,12 @@ func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
 	if o.Platform == "linux" && o.RuntimeLibDir != "" {
 		if err := copyTree(o.RuntimeLibDir, filepath.Join(gameDir, "lib")); err != nil {
 			return "", fmt.Errorf("packager: lib: %w", err)
+		}
+	}
+	// archivos extra junto al runtime (WebView2Loader.dll …)
+	for _, extra := range o.RuntimeExtras {
+		if err := copyFile(extra, filepath.Join(gameDir, filepath.Base(extra)), 0o644); err != nil {
+			return "", fmt.Errorf("packager: runtime extra: %w", err)
 		}
 	}
 
