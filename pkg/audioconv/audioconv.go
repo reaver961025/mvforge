@@ -3,10 +3,12 @@
 // releases (uncompressed PCM), and Opus in OGG is played by WebAudio in every
 // modern browser and by the taurin runtime.
 //
-// Encoder discovery: a vendored binary under third_party/audioconv
-// (MVFORGE_THIRD_PARTY-aware) takes precedence; the system PATH (opusenc,
-// then ffmpeg with libopus) is the fallback. When no encoder is available the
-// step is skipped with a warning — the pipeline never fails because of it.
+// Encoder discovery: the vendored third_party/audioconv binary takes
+// precedence (the repo ships a statically linked opusenc — opus-tools 0.2 +
+// libopus 1.5.2, BSD licenses, no glibc dependency); the system PATH
+// (opusenc, then ffmpeg with libopus) is the fallback. When no encoder is
+// available the step is skipped with a warning — the pipeline never fails
+// because of it.
 package audioconv
 
 import (

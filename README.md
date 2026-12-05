@@ -6,6 +6,10 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.3.1: **codificador de audio vendorizado** — `opusenc` estático
+(opus-tools 0.2 + libopus 1.5.2, licencias BSD, sin glibc dinámica) en
+`third_party/audioconv/`, listo para convertir WAV sin depender del sistema.
+
 Novedades v0.3.0 (inspirado en el proyecto comunitario
 [RPG-MV-Ace](https://github.com/RyanBram/RPG-MV-Ace)):
 - **Formato web** (`-formats web`): zip con `index.html` en la raíz, listo para
@@ -27,7 +31,7 @@ mvforge build -project /ruta/al/juego -platform linux -formats portable,web,deb,
 | --- | --- |
 | **Detección** | Reconoce proyectos MV (raíz o `www/`), título, resolución, plugins. |
 | **AVIF** | Convierte PNG/JPG de `img/` a AVIF con **calidad configurable por subcarpeta** (default: 100 en todo, `pictures` 75). Usa el `avifenc` vendorizado (aom). |
-| **Audio** | Convierte `audio/*.wav` a **OGG Opus 96k** (el PCM sin comprimir suele ser el mayor peso de un juego MV). Requiere codificador: `third_party/audioconv/` o `ffmpeg`/`opusenc` del sistema; sin codificador el paso se omite con aviso. Los `.m4a` se dejan intactos (ya están comprimidos). |
+| **Audio** | Convierte `audio/*.wav` a **OGG Opus 96k** (el PCM sin comprimir suele ser el mayor peso de un juego MV). Requiere codificador: `third_party/audioconv/opusenc` (estático vendorizado, Linux) o `ffmpeg`/`opusenc` del sistema; sin codificador el paso se omite con aviso. En Windows: añade `third_party/audioconv/opusenc.exe` o instala ffmpeg. Los `.m4a` se dejan intactos (ya están comprimidos). |
 | **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` y `"X.wav"`→`"X.ogg"` (solo nombres ya convertidos) en `data/*.json`, `js/**` e `index.html`, y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
 | **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) y los elimina **del release** — el proyecto original nunca se toca. |
 | **Error log** | Inyecta `MVForgeErrorLogger.js` (+ bootstrap en `index.html`): captura `window.onerror`, promesas rechazadas, `SceneManager.catchException`, `Graphics.printError` y fallos de Bitmap **con stacktrace completo**, y escribe `error.log` junto al ejecutable vía el comando `mvforge_error_log` del runtime taurin. |
@@ -92,6 +96,9 @@ El repositorio vendoriza **todo**:
 - `third_party/taurin/` — fuente del runtime (parcheado por mvforge).
 - `third_party/taurin-bin/{linux,windows}/` — runtimes precompilados.
 - `third_party/avifenc/` — avifenc + librerías (Ubuntu 22.04+).
+- `third_party/audioconv/opusenc` — binario opusenc estático (opus-tools 0.2 +
+  libopus 1.5.2 + libopusenc 0.3 + libogg 1.3.5, BSD) compilado con
+  `scripts/build_opustools_static.sh`; no requiere glibc concreta.
 - `third_party/{7zz,sfx,appimage,squashfs}/` — 7-Zip, módulo SFX (compilado
   del LZMA SDK oficial), runtime AppImage y mksquashfs.
 

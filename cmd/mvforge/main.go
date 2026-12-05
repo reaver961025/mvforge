@@ -26,7 +26,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
