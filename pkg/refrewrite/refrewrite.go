@@ -84,6 +84,14 @@ func Rewrite(root string) (*Stats, error) {
 		st.Replacements += n
 	}
 
+	// 2b) audio literals: "Name.wav" → "Name.ogg" for names the audio step
+	// already converted (the .ogg exists and the .wav is gone). Unconverted
+	// names are left intact so a project without the audio step keeps its
+	// .wav references working.
+	if err := rewriteAudioLiterals(root, st); err != nil {
+		return nil, err
+	}
+
 	// 3) informational scan of leftovers
 	st.RemainingRefs = scanRemaining(root)
 	sort.Strings(st.EnginePatches)
@@ -194,11 +202,19 @@ func rewriteLiteralsRegex(src string, names map[string]bool) (string, int) {
 // Case-insensitivity is ASCII-only (RPG Maker asset names are ASCII; the old
 // regex folded Unicode too, an irrelevant difference in practice).
 type literalRewriter struct {
-	names   map[string]bool // ascii-lowered base names
-	maxName int             // longest name (bytes): caps the prefix back-scan
+	names        map[string]bool // ascii-lowered base names
+	maxName      int             // longest name (bytes): caps the prefix back-scan
+	exts         []string        // source extensions, longest-first
+	replacement  string          // destination extension (".avif" / ".ogg")
 }
 
 func newLiteralRewriter(names map[string]bool) *literalRewriter {
+	return newExtRewriter(names, imageExts, ".avif")
+}
+
+// newExtRewriter builds a literal rewriter for a given source-extension set
+// and replacement suffix (used by the image and the audio passes).
+func newExtRewriter(names map[string]bool, exts []string, replacement string) *literalRewriter {
 	low := make(map[string]bool, len(names))
 	max := 0
 	for n := range names {
@@ -207,11 +223,15 @@ func newLiteralRewriter(names map[string]bool) *literalRewriter {
 			max = len(n)
 		}
 	}
-	return &literalRewriter{names: low, maxName: max}
+	return &literalRewriter{names: low, maxName: max, exts: exts, replacement: replacement}
 }
 
-// exts longest-first so that ".jpeg" wins the tie with ".jpg" at the same dot.
-var exts = []string{".jpeg", ".png", ".jpg"}
+// imageExts longest-first so that ".jpeg" wins the tie with ".jpg" at the same dot.
+var imageExts = []string{".jpeg", ".png", ".jpg"}
+
+// audioExts is the audio source extension set: only .wav (uncompressed PCM).
+// .m4a is already compressed (AAC) and is left untouched.
+var audioExts = []string{".wav"}
 
 func isPrefixDelim(c byte) bool {
 	switch c {
@@ -271,7 +291,7 @@ func (rw *literalRewriter) rewrite(src string) (string, int) {
 		// next extension occurrence across all exts (earliest position,
 		// longest wins on ties)
 		dot, extLen := -1, 0
-		for _, e := range exts {
+		for _, e := range rw.exts {
 			if j := strings.Index(low[i:], e); j >= 0 {
 				if dot == -1 || i+j < dot {
 					dot, extLen = i+j, len(e)
@@ -319,7 +339,7 @@ func (rw *literalRewriter) rewrite(src string) (string, int) {
 		}
 		count++
 		out = append(out, src[pos:dot]...)
-		out = append(out, ".avif"...)
+		out = append(out, rw.replacement...)
 		if extEnd < len(low) && isTrailerDelim(low[extEnd]) {
 			out = append(out, src[extEnd]) // preserve the consumed delimiter
 			pos = extEnd + 1
@@ -364,6 +384,73 @@ func scanRemaining(root string) []string {
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.Mode().IsRegular()
+}
+
+// collectOpusNames returns the audio base names that exist as .ogg under
+// audioDir AND no longer exist as .wav — i.e. names the audio conversion
+// already completed (or that never had a WAV). Only these are safe to
+// rewrite: a project with an unconverted X.wav keeps its .wav references.
+func collectOpusNames(audioDir string) (map[string]bool, error) {
+	ogg := map[string]bool{}
+	wav := map[string]bool{}
+	err := filepath.WalkDir(audioDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".ogg":
+			ogg[strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))] = true
+		case ".wav":
+			wav[strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))] = true
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return nil, nil // no audio dir: nothing to rewrite
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for n := range ogg {
+		if !wav[n] {
+			names[n] = true
+		}
+	}
+	return names, nil
+}
+
+// rewriteAudioLiterals applies the .wav → .ogg literal pass across js/,
+// data/ and index.html. It reuses the same linear scanner as the image
+// pass with the audio extension set.
+func rewriteAudioLiterals(root string, st *Stats) error {
+	names, err := collectOpusNames(filepath.Join(root, "audio"))
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	rw := newExtRewriter(names, audioExts, ".ogg")
+	for _, f := range collectTargets(root) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		src := string(b)
+		out, n := rw.rewrite(src)
+		if out != src {
+			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
+				return err
+			}
+			st.FilesChanged++
+		}
+		st.Replacements += n
+	}
+	return nil
 }
 
 func rel(p, root string) string {

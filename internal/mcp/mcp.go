@@ -61,7 +61,7 @@ type analyzeOut struct {
 type buildIn struct {
 	Project  string   `json:"project" jsonschema:"ruta raíz del proyecto MV"`
 	Platform string   `json:"platform,omitempty" jsonschema:"linux o windows (default linux)"`
-	Formats  []string `json:"formats,omitempty" jsonschema:"portable,sfx,deb,appimage,all"`
+	Formats  []string `json:"formats,omitempty" jsonschema:"portable,web,sfx,deb,appimage,all (web=zip HTML5 para hosts estáticos/itch.io)"`
 	Out      string   `json:"out,omitempty" jsonschema:"directorio de salida (default dist-cli)"`
 	Quality  map[string]int `json:"quality,omitempty" jsonschema:"calidad AVIF por subcarpeta de img (0-100), ej. pictures=75"`
 }
@@ -146,7 +146,7 @@ func addCommonTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "mvforge_build",
-		Description: "Construye un release mejorado del juego: convierte img/ a AVIF (calidad configurable por subcarpeta), reescribe referencias, poda recursos sin usar, inyecta el logger de errores y empaqueta con el runtime taurin. Formatos: portable (7z), sfx (instalador Windows), deb, appimage. La operación puede tardar minutos.",
+		Description: "Construye un release mejorado del juego: convierte img/ a AVIF (calidad configurable por subcarpeta), reescribe referencias, poda recursos sin usar, inyecta el logger de errores y empaqueta con el runtime taurin. Formatos: portable (7z), web (zip HTML5 con index.html en la raíz, listo para hosts estáticos e itch.io), sfx (instalador Windows), deb, appimage. La operación puede tardar minutos.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in buildIn) (*mcp.CallToolResult, buildOut, error) {
 		if in.Project == "" {
 			return nil, buildOut{}, fmt.Errorf("falta 'project'")

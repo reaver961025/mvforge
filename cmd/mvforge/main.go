@@ -14,27 +14,32 @@ import (
 	"strings"
 	"time"
 
+	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/doctor"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/packager"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
-	"github.com/reaver961025/mvforge/pkg/webviewcheck"
 )
 
-const version = "0.1.0"
+const version = "0.3.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
 Uso:
   mvforge build    -project DIR [-config FILE] [-platform linux|windows]
-                   [-formats portable,sfx,deb,appimage,all] [-out DIR] [-level 0-9]
-  mvforge check    -project DIR     analiza el proyecto (auditoría de recursos, webview)
+                   [-formats portable,web,sfx,deb,appimage,all] [-out DIR] [-level 0-9]
+  mvforge doctor   -project DIR [-platform linux|windows]
+                   diagnostica el proyecto: integridad del núcleo, webview/runtime,
+                   tamaños por formato, candidatos a poda, referencias rotas y plugins
+  mvforge check    -project DIR     alias de doctor
   mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
   mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
+  mvforge audio    -project DIR     solo convierte audio WAV/M4A a OGG Opus (staging)
   mvforge install  -project DIR     instala el juego directamente en este equipo
   mvforge mcp                       servidor MCP para agentes IA (stdio)
   mvforge mcp-http [-addr :3333]    servidor MCP sobre HTTP streamable
@@ -45,7 +50,8 @@ Flags globales (antes del subcomando no hace falta; van después):
   -project   ruta raíz del proyecto RPG Maker MV (contiene index.html, js/, data/, img/)
   -config    ruta a mvforge.toml (opcional; defaults incorporados)
   -platform  linux (default) | windows
-  -formats   lista separada por comas: portable,sfx,deb,appimage,installsh,all
+  -formats   lista separada por comas: portable,web,sfx,deb,appimage,all
+             web = zip con index.html en la raíz, listo para hosts estáticos (itch.io…)
   -out       directorio de salida (default ./dist-cli)
   -level     compresión 7z 0..9 (default: la de la config, 9)
 `
@@ -61,12 +67,14 @@ func main() {
 	switch cmd {
 	case "build":
 		cmdBuild(args)
-	case "check":
-		cmdCheck(args)
+	case "doctor", "check":
+		cmdDoctor(args)
 	case "prune":
 		cmdPrune(args)
 	case "convert":
 		cmdConvert(args)
+	case "audio":
+		cmdAudio(args)
 	case "install":
 		cmdInstall(args)
 	case "version":
@@ -190,6 +198,10 @@ func cmdBuild(args []string) {
 	if res.Prune != nil {
 		printf("poda: %s", res.Prune.Summary())
 	}
+	if res.Audio != nil {
+		printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
+			res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576)
+	}
 	printf("errorlog: %v", res.ErrLog)
 	if res.Webview != nil {
 		printf("webview: %s", res.Webview.Summary())
@@ -201,55 +213,105 @@ func cmdBuild(args []string) {
 	printf("tiempo total: %s", time.Since(t0).Round(time.Millisecond))
 }
 
-func cmdCheck(args []string) {
+func cmdDoctor(args []string) {
 	c := parseCommon(args, false)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
 
-	wv := webviewcheck.Check()
-	printf("webview: %s", wv.Summary())
-	for _, n := range wv.Notes {
-		printf("  · %s", n)
-	}
-	for _, i := range wv.Instructions {
-		printf("  → %s", i)
-	}
-
-	// runtime
-	if rt, err := taurinrt.Find(c.platform); err == nil {
-		sum, _ := rt.SHA256()
-		printf("runtime taurin (%s): %s (sha256 %s…)", c.platform, rt.ExePath(), sum[:16])
-	} else {
-		printf("runtime taurin (%s): NO vendorizado — %v", c.platform, err)
-	}
-
-	// auditoría (solo lectura)
-	rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{
+	rep, err := doctor.Run(proj.Root, doctor.Options{
+		Platform:      c.platform,
 		KeepSystemImg: cfg.Prune.KeepSystemImg,
 		KeepGlobs:     cfg.Prune.Keep,
 	})
 	if err != nil {
-		fatal("audit: %v", err)
-	}
-	printf("auditoría: %s", rep.Summary())
-	printf("candidatos a eliminar (primeros 30):")
-	for i, cand := range rep.Candidates {
-		if i >= 30 {
-			printf("  … y %d más", len(rep.Candidates)-30)
-			break
-		}
-		printf("  %s", cand)
+		fatal("doctor: %v", err)
 	}
 
-	// imágenes y tamaños
-	imgs := proj.Images()
-	var imgBytes int64
-	for _, f := range imgs {
-		if st, err := os.Stat(f); err == nil {
-			imgBytes += st.Size()
+	// núcleo
+	printf("núcleo: %s (%d/%d archivos presentes)", rep.Engine.Kind, len(rep.Engine.Present), len(rep.Engine.Present)+len(rep.Engine.Missing))
+	if len(rep.Engine.Missing) > 0 {
+		printf("  FALTAN: %s", strings.Join(rep.Engine.Missing, ", "))
+	}
+	if rep.Engine.MixerPlugin {
+		printf("  plugin RPG Mixer de RPG-MV-Ace instalado (audio multiformato en runtime)")
+	}
+
+	// plugins
+	if len(rep.Plugins) > 0 {
+		printf("plugins: %d en plugins.js", len(rep.Plugins))
+		if len(rep.MissingPlugins) > 0 {
+			printf("  SIN ARCHIVO: %s", strings.Join(rep.MissingPlugins, ", "))
 		}
 	}
-	printf("img: %d imágenes (%.1f MB) — audio: %d archivos", len(imgs), float64(imgBytes)/1048576, len(proj.Audio()))
+
+	// entorno
+	printf("webview: %s", rep.Webview.Summary())
+	printf("runtime taurin (%s): %s", c.platform, rep.Runtime)
+
+	// recursos
+	printf("img:    %s", fmtExtStats(rep.Images))
+	printf("audio:  %s", fmtExtStats(rep.Audio))
+	printf("auditoría: %s", rep.Audit.Summary())
+	if len(rep.BrokenRefs) > 0 {
+		printf("referencias rotas (%d):", len(rep.BrokenRefs))
+		for i, b := range rep.BrokenRefs {
+			if i >= 15 {
+				printf("  … y %d más", len(rep.BrokenRefs)-15)
+				break
+			}
+			printf("  %s", b)
+		}
+	}
+
+	for _, w := range rep.Warnings {
+		printf("[aviso] %s", w)
+	}
+	printf("veredicto: %s", rep.Verdict())
+}
+
+// fmtExtStats renders per-extension stats sorted by size (largest first).
+func fmtExtStats(s doctor.ExtStats) string {
+	type row struct {
+		ext   string
+		count int
+		bytes int64
+	}
+	rows := make([]row, 0, len(s.ByExt))
+	for e, x := range s.ByExt {
+		rows = append(rows, row{e, x.Count, x.Bytes})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].bytes > rows[j].bytes })
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		parts = append(parts, fmt.Sprintf("%s %d (%.1f MB)", r.ext, r.count, float64(r.bytes)/1048576))
+	}
+	return fmt.Sprintf("%d archivos, %.1f MB [%s]", s.Total, float64(s.TotalBytes)/1048576, strings.Join(parts, ", "))
+}
+
+func cmdAudio(args []string) {
+	c := parseCommon(args, false)
+	proj := loadProject(c)
+	enc, err := audioconv.Find()
+	if err != nil {
+		fatal("audio: %v", err)
+	}
+	printf("codificador: %s", enc.Name())
+	printf("dry-run: los originales del proyecto quedan intactos (usa 'build' para aplicar sobre el release)")
+	res, err := enc.ConvertTree(context.Background(), filepath.Join(proj.Root, "audio"), 0, true)
+	if err != nil {
+		fatal("audio: %v", err)
+	}
+	var conv int
+	var orig int64
+	for _, r := range res {
+		conv++
+		orig += r.OrigBytes
+	}
+	if conv == 0 {
+		printf("audio: no hay archivos .wav para convertir")
+		return
+	}
+	printf("candidatos: %d WAV (%.1f MB) → .ogg Opus 96k", conv, float64(orig)/1048576)
 }
 
 func cmdPrune(args []string) {

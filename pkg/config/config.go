@@ -14,10 +14,19 @@ import (
 // Config is the root configuration.
 type Config struct {
 	Avif     Avif     `toml:"avif"`
+	Audio    Audio    `toml:"audio"`
 	Prune    Prune    `toml:"prune"`
 	ErrorLog ErrorLog `toml:"error_log"`
 	Package  Package  `toml:"package"`
 	Runtime  Runtime  `toml:"runtime"`
+}
+
+// Audio controls WAV -> OGG Opus conversion.
+type Audio struct {
+	// Enabled converts audio/*.wav to .ogg (Opus 96k) on the staged copy.
+	// It requires an encoder (third_party/audioconv or system ffmpeg/opusenc);
+	// when none is found the step is skipped with a warning.
+	Enabled bool `toml:"enabled"`
 }
 
 // Avif controls PNG/JPG -> AVIF conversion.
@@ -69,6 +78,9 @@ func Default() Config {
 				"pictures": 75,
 			},
 			Effort: 4,
+		},
+		Audio: Audio{
+			Enabled: true,
 		},
 		Prune: Prune{
 			Enabled:       true,

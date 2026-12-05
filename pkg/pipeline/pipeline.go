@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
@@ -61,6 +62,7 @@ type Result struct {
 	Project    *mvproject.Project    `json:"project"`
 	Webview    *webviewcheck.Result  `json:"webview"`
 	Avif       *AvifSummary          `json:"avif"`
+	Audio      *AudioSummary         `json:"audio"`
 	Rewrite    *refrewrite.Stats     `json:"rewrite"`
 	Prune      *assetaudit.Report    `json:"prune"`
 	ErrLog     bool                  `json:"errlog"`
@@ -68,6 +70,14 @@ type Result struct {
 	StagedGame string                `json:"staged_game"`
 	Runtime    *taurinrt.Runtime     `json:"-"`
 	Artifacts  []Artifact            `json:"artifacts"`
+}
+
+// AudioSummary aggregates WAV→Opus conversion results.
+type AudioSummary struct {
+	Converted int    `json:"converted"`
+	Failed    int    `json:"failed"`
+	OrigBytes int64  `json:"orig_bytes"`
+	OpusBytes int64  `json:"opus_bytes"`
 }
 
 // Artifact is one produced file.
@@ -170,6 +180,35 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.AvifBytes)/1048576), 0.45)
 	} else {
 		o.emit("convert", "conversión AVIF deshabilitada", 0.45)
+	}
+
+	// 4b) audio conversion (WAV → OGG Opus) before the rewrite pass so the
+	// .wav→.ogg literal rewriter sees the final state of audio/.
+	if o.Cfg.Audio.Enabled {
+		o.emit("audio", "convirtiendo audio WAV a OGG Opus…", 0.48)
+		enc, err := audioconv.Find()
+		if err != nil {
+			o.emitWarn("audio: " + err.Error() + " — paso omitido")
+		} else {
+			results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false)
+			if err != nil {
+				return nil, err
+			}
+			sum := &AudioSummary{}
+			for _, r := range results {
+				if r.Err != nil {
+					sum.Failed++
+					o.emitWarn("audio: " + r.Err.Error())
+					continue
+				}
+				sum.Converted++
+				sum.OrigBytes += r.OrigBytes
+				sum.OpusBytes += r.NewBytes
+			}
+			res.Audio = sum
+			o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
+				sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
+		}
 	}
 
 	// 5) reference rewrite
@@ -296,6 +335,22 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		}
 		res.Artifacts = append(res.Artifacts, artifact("portable7z", archive))
 		o.emit("package", "portable: "+filepath.Base(archive), 0.8)
+	}
+
+	// 8b) web (HTML5): zip con index.html en la raíz, listo para hosts
+	// estáticos/itch.io. Siempre usa el staging procesado (sin runtime ni
+	// launchers), independientemente de que haya runtime taurin vendored.
+	if want("web") {
+		o.emit("package", "preparando el bundle web (HTML5)…", 0.78)
+		for _, w := range packager.WebRootCheck(staging) {
+			o.emitWarn("web: " + w)
+		}
+		out := filepath.Join(o.OutputDir, san+"-web.zip")
+		if _, err := packager.CompressZip(staging, out, o.Cfg.Package.CompressionLevel()); err != nil {
+			return nil, err
+		}
+		res.Artifacts = append(res.Artifacts, artifact("web", out))
+		o.emit("package", "web: "+filepath.Base(out), 0.8)
 	}
 
 	if want("sfx") && o.Platform == "windows" && stagedGame != staging {

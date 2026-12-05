@@ -3,7 +3,7 @@
 
   let project = $state('.');
   let platform = $state('linux');
-  let formats = $state({ portable: true, sfx: false, deb: false, appimage: false });
+  let formats = $state({ portable: true, web: false, sfx: false, deb: false, appimage: false });
   let outDir = $state('dist-cli');
   let qualities = $state([{ folder: 'pictures', quality: 75 }]);
 
@@ -169,6 +169,7 @@
       <label>Formatos de salida</label>
       <div class="row">
         <label class="check"><input type="checkbox" bind:checked={formats.portable} /> portable 7z</label>
+        <label class="check"><input type="checkbox" bind:checked={formats.web} /> web HTML5 (zip)</label>
         <label class="check"><input type="checkbox" bind:checked={formats.sfx} disabled={platform !== 'windows'} /> SFX instalador</label>
         <label class="check"><input type="checkbox" bind:checked={formats.deb} disabled={platform !== 'linux'} /> .deb</label>
         <label class="check"><input type="checkbox" bind:checked={formats.appimage} disabled={platform !== 'linux'} /> AppImage</label>

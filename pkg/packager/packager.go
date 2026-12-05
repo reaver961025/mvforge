@@ -189,6 +189,61 @@ func Compress7z(gameDir string, level int) (string, error) {
 	return out, nil
 }
 
+// CompressZip packs the CONTENTS of webRoot into a .zip at outPath, so that
+// index.html sits at the archive root — the layout web hosts (itch.io,
+// GitHub Pages, serveurs estáticos) expect for HTML5 games. Uses the vendored
+// 7zz (-tzip) at the requested compression level (0..9).
+func CompressZip(webRoot, outPath string, level int) (string, error) {
+	exe, err := Find7zz()
+	if err != nil {
+		return "", err
+	}
+	if level < 0 || level > 9 {
+		level = 9
+	}
+	if st, err := os.Stat(filepath.Join(webRoot, "index.html")); err != nil || st.IsDir() {
+		return "", fmt.Errorf("packager: zip: %s no es una raíz web (falta index.html)", webRoot)
+	}
+	os.Remove(outPath)
+	// "." como entrada + cwd=webRoot ⇒ archivos en la raíz del zip.
+	args := []string{"a", "-tzip", "-mx=" + fmt.Sprint(level), "--", outPath, "."}
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = webRoot
+	out8, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("packager: zip: %w: %s", err, tailN(string(out8), 5))
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		return "", err
+	}
+	return outPath, nil
+}
+
+// WebRootCheck validates that a game root is ready for HTML5 web hosting.
+// It returns human-readable warnings (empty when clean). It is advisory:
+// the zip is produced regardless so the pipeline never blocks.
+func WebRootCheck(webRoot string) []string {
+	var warn []string
+	b, err := os.ReadFile(filepath.Join(webRoot, "index.html"))
+	if err != nil {
+		warn = append(warn, "index.html no existe en la raíz web")
+		return warn
+	}
+	html := string(b)
+	// rutas absolutas se rompen si el juego se sirve en un subdirectorio
+	for _, pat := range []string{`src="/`, `href="/`, `url('/`, `url("/`} {
+		if strings.Contains(html, pat) {
+			warn = append(warn, "index.html usa rutas absolutas ("+pat+") — no resuelven en subdirectorios")
+			break
+		}
+	}
+	// http:// en una página servida por HTTPS bloquea (mixed content)
+	if strings.Contains(html, "http://") {
+		warn = append(warn, "index.html contiene URLs http:// — el navegador las bloquea bajo HTTPS (mixed content)")
+	}
+	return warn
+}
+
 // Compress counts files/bytes of the staged release for reporting.
 func Compress(gameDir string) (int, int64) {
 	var n int

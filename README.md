@@ -1,13 +1,24 @@
 # mvforge
 
 **Builds de releases mejorados para juegos RPG Maker MV** — una sola herramienta
-que convierte los gráficos a AVIF, reescribe todas las referencias, poda los
-recursos sin usar, cambia el runtime de NW.js a **taurin** (Rust/Tauri) e
-empaqueta todo con la máxima compresión, con detección de WebView y logging de
-errores en producción.
+que convierte los gráficos a AVIF y el audio WAV a OGG Opus, reescribe todas las
+referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
+(Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
+un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
+
+Novedades v0.3.0 (inspirado en el proyecto comunitario
+[RPG-MV-Ace](https://github.com/RyanBram/RPG-MV-Ace)):
+- **Formato web** (`-formats web`): zip con `index.html` en la raíz, listo para
+  descomprimir en cualquier hosting estático o subir a itch.io como juego HTML5.
+- **Audio**: paso `audioconv` (WAV → OGG Opus 96k) + reescritura de literales
+  `.wav` → `.ogg` en plugins y datos.
+- **`mvforge doctor`**: diagnóstico pre-build (núcleo, webview/runtime, tamaños,
+  candidatos a poda, referencias rotas, plugins sin archivo, veredicto).
+- **Compatibilidad RPG-MV-Ace**: doctor identifica el CoreScript comunitario
+  (Pixi v7) y la suite de tests verifica el pipeline completo sobre él.
 
 ```
-mvforge build -project /ruta/al/juego -platform linux -formats portable,deb,appimage
+mvforge build -project /ruta/al/juego -platform linux -formats portable,web,deb,appimage
 ```
 
 ## Qué hace (pipeline)
@@ -16,16 +27,27 @@ mvforge build -project /ruta/al/juego -platform linux -formats portable,deb,appi
 | --- | --- |
 | **Detección** | Reconoce proyectos MV (raíz o `www/`), título, resolución, plugins. |
 | **AVIF** | Convierte PNG/JPG de `img/` a AVIF con **calidad configurable por subcarpeta** (default: 100 en todo, `pictures` 75). Usa el `avifenc` vendorizado (aom). |
-| **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` en `data/*.json`, `js/**` e `index.html` (cubre plugins de terceros como Yanfly), y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
+| **Audio** | Convierte `audio/*.wav` a **OGG Opus 96k** (el PCM sin comprimir suele ser el mayor peso de un juego MV). Requiere codificador: `third_party/audioconv/` o `ffmpeg`/`opusenc` del sistema; sin codificador el paso se omite con aviso. Los `.m4a` se dejan intactos (ya están comprimidos). |
+| **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` y `"X.wav"`→`"X.ogg"` (solo nombres ya convertidos) en `data/*.json`, `js/**` e `index.html`, y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
 | **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) y los elimina **del release** — el proyecto original nunca se toca. |
 | **Error log** | Inyecta `MVForgeErrorLogger.js` (+ bootstrap en `index.html`): captura `window.onerror`, promesas rechazadas, `SceneManager.catchException`, `Graphics.printError` y fallos de Bitmap **con stacktrace completo**, y escribe `error.log` junto al ejecutable vía el comando `mvforge_error_log` del runtime taurin. |
 | **WebView** | Diagnóstico del sistema: WebKitGTK 4.1 (Linux) / WebView2 (Windows), versión, obsolescencia (mín. 2.40) y soporte **AVIF nativo** con instrucciones de instalación/compilación si falta. |
 | **Runtime** | Empaqueta el binario **taurin** vendorizado (Linux: glibc ≤ 2.34 → Ubuntu 22.04+; Windows: WebView2). En Linux incluye `lib/libdav1d.so.7` y **transcodifica AVIF→PNG al vuelo** si el WebKitGTK del usuario no soporta AVIF (Ubuntu 22.04). |
-| **Empaquetado** | Portable **7z LZMA2 -mx=9**, instalador **SFX de Windows** (autoextraíble con shortcut + registro de desinstalación), **.deb** (pure Go), **AppImage** (squashfs-xz), e `install.sh`. |
+| **Empaquetado** | Portable **7z LZMA2 -mx=9**, **web zip** (index.html en la raíz, avisos de rutas absolutas/`http://`), instalador **SFX de Windows** (autoextraíble con shortcut + registro de desinstalación), **.deb** (pure Go), **AppImage** (squashfs-xz), e `install.sh`. |
+
+## Diagnóstico previo (doctor)
+
+`mvforge doctor -project DIR` (alias: `mvforge check`) analiza el proyecto sin
+modificarlo e informa: integridad del núcleo (8 archivos del CoreScript y si el
+proyecto usa el CoreScript comunitario RPG-MV-Ace o el oficial), plugins sin
+archivo, webview y runtime taurin disponibles, tamaños por extensión de
+img/audio, candidatos a poda, **referencias rotas** (caras, personajes, parallaxes,
+títulos, imágenes de eventos códigos 101/231 y audio 132/133/241/245/249/250) y
+un veredicto final (`ok` / `avisos` / `problemas`).
 
 ## Interfaces
 
-- **CLI**: `mvforge build|check|prune|convert|install|version`
+- **CLI**: `mvforge build|doctor|check|prune|convert|audio|install|version`
 - **TUI**: `mvforge tui` (bubbletea)
 - **MCP**: `mvforge mcp` (stdio) · `mvforge mcp-http -addr :3333`
   (HTTP streamable) — tools (`mvforge_build`, `mvforge_analyze_project`,
@@ -50,6 +72,9 @@ default_quality = 100
 effort = 4
 [avif.folders]        # calidad por subcarpeta de img/
 pictures = 75
+
+[audio]
+enabled = true        # WAV → OGG Opus 96k (requiere ffmpeg/opusenc)
 
 [prune]
 enabled = true

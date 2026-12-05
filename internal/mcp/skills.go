@@ -15,7 +15,7 @@ stacktrace y empaqueta con el runtime **taurin** (Rust) en lugar de NW.js.
 2. ` + "`mvforge_check_webview`" + ` para saber si el sistema puede ejecutar el runtime
    (WebKitGTK 4.1 en Linux, WebView2 en Windows) y si soporta AVIF nativo.
 3. ` + "`mvforge_build`" + ` con project, platform (linux/windows) y formats
-   (portable, sfx, deb, appimage). Opcional: quality por subcarpeta.
+   (portable, web, sfx, deb, appimage). Opcional: quality por subcarpeta.
 4. Recoge los artifacts devueltos (rutas de .7z, .exe, .deb, .AppImage).
 
 ## Reglas de oro
@@ -31,7 +31,7 @@ const skillBuild = `# Skill: receta completa de build
 Ejemplo canónico (juego en /games/mijuego, Linux, todos los formatos):
 
 ` + "```json" + `
-{"project": "/games/mijuego", "platform": "linux", "formats": ["portable","deb","appimage"], "out": "/out"}
+{"project": "/games/mijuego", "platform": "linux", "formats": ["portable","web","deb","appimage"], "out": "/out"}
 ` + "```" + `
 
 Con calidad personalizada:
@@ -50,6 +50,8 @@ Resultado (buildOut.artifacts): lista de archivos con kind y mb.
   acceso directo, entrada de desinstalación)
 - deb → paquete Debian (instala en /opt con .desktop)
 - appimage → AppImage squashfs-xz (máxima compresión de disco)
+- web → <Juego>-web.zip (index.html en la raíz: descomprime en cualquier
+  hosting estático o súbelo a itch.io como juego HTML5)
 - installsh → install.sh para el 7z portable
 
 Errores comunes: "runtime taurin no vendored" → faltan los binarios
