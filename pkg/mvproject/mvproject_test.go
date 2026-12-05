@@ -63,8 +63,8 @@ func TestFileLists(t *testing.T) {
 	if got := len(p.Images()); got != 7 {
 		t.Errorf("Images() = %d files, want 7", got)
 	}
-	if got := len(p.DataFiles()); got != 3 {
-		t.Errorf("DataFiles() = %d, want 3", got)
+	if got := len(p.DataFiles()); got != 4 {
+		t.Errorf("DataFiles() = %d, want 4", got)
 	}
 	if got := len(p.JSFiles()); got != 6 {
 		t.Errorf("JSFiles() = %d, want 6 (main, managers, core, plugins.js, 2 plugins)", got)

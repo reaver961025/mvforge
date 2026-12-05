@@ -18,12 +18,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/errlog"
 	"github.com/reaver961025/mvforge/pkg/installer"
+	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/packager"
 	"github.com/reaver961025/mvforge/pkg/refrewrite"
@@ -53,31 +54,38 @@ type Options struct {
 	WorkDir string
 	// Parallelism for AVIF conversion.
 	Parallelism int
+	// LocFile is an optional CSV translation catalog (see pkg/loc) applied
+	// to the staged data/ right after the copy, enabling language variants.
+	LocFile string
+	// Variant is the language tag of LocFile; it becomes the artifact-name
+	// suffix (e.g. "es" → Title-es-portable.7z) and empty means base build.
+	Variant string
 	// Report receives progress events (optional).
 	Report func(Event)
 }
 
 // Result summarizes the whole run.
 type Result struct {
-	Project    *mvproject.Project    `json:"project"`
-	Webview    *webviewcheck.Result  `json:"webview"`
-	Avif       *AvifSummary          `json:"avif"`
-	Audio      *AudioSummary         `json:"audio"`
-	Rewrite    *refrewrite.Stats     `json:"rewrite"`
-	Prune      *assetaudit.Report    `json:"prune"`
-	ErrLog     bool                  `json:"errlog"`
-	StagingDir string                `json:"staging_dir"`
-	StagedGame string                `json:"staged_game"`
-	Runtime    *taurinrt.Runtime     `json:"-"`
-	Artifacts  []Artifact            `json:"artifacts"`
+	Project    *mvproject.Project   `json:"project"`
+	Webview    *webviewcheck.Result `json:"webview"`
+	Avif       *AvifSummary         `json:"avif"`
+	Audio      *AudioSummary        `json:"audio"`
+	Rewrite    *refrewrite.Stats    `json:"rewrite"`
+	Prune      *assetaudit.Report   `json:"prune"`
+	ErrLog     bool                 `json:"errlog"`
+	Loc        *loc.ApplyReport     `json:"loc,omitempty"`
+	StagingDir string               `json:"staging_dir"`
+	StagedGame string               `json:"staged_game"`
+	Runtime    *taurinrt.Runtime    `json:"-"`
+	Artifacts  []Artifact           `json:"artifacts"`
 }
 
 // AudioSummary aggregates WAV→Opus conversion results.
 type AudioSummary struct {
-	Converted int    `json:"converted"`
-	Failed    int    `json:"failed"`
-	OrigBytes int64  `json:"orig_bytes"`
-	OpusBytes int64  `json:"opus_bytes"`
+	Converted int   `json:"converted"`
+	Failed    int   `json:"failed"`
+	OrigBytes int64 `json:"orig_bytes"`
+	OpusBytes int64 `json:"opus_bytes"`
 }
 
 // Artifact is one produced file.
@@ -89,11 +97,11 @@ type Artifact struct {
 
 // AvifSummary aggregates conversion results.
 type AvifSummary struct {
-	Converted int           `json:"converted"`
-	Failed    int           `json:"failed"`
-	OrigBytes int64         `json:"orig_bytes"`
-	AvifBytes int64         `json:"avif_bytes"`
-	Duration  time.Duration `json:"duration_ms"`
+	Converted int            `json:"converted"`
+	Failed    int            `json:"failed"`
+	OrigBytes int64          `json:"orig_bytes"`
+	AvifBytes int64          `json:"avif_bytes"`
+	Duration  time.Duration  `json:"duration_ms"`
 	Quality   map[string]int `json:"quality"` // subfolder -> quality used
 }
 
@@ -146,6 +154,24 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	}
 	res.StagingDir = staging
 	res.StagedGame = staging
+
+	// 3b) localization variant: apply a translation catalog to the staged
+	// data/ before any other step touches the copy.
+	if o.LocFile != "" {
+		o.emit("loc", fmt.Sprintf("aplicando el catálogo de traducción (%s)…", o.Variant), 0.09)
+		lrep, err := loc.Apply(loc.ApplyOptions{ProjectDir: staging, CSVPath: o.LocFile})
+		if err != nil {
+			return nil, fmt.Errorf("loc: %w", err)
+		}
+		res.Loc = lrep
+		o.emit("loc", "loc: "+lrep.Summary(), 0.095)
+		for _, id := range lrep.Stale {
+			o.emitWarn("loc: texto desfasado (el original cambió): " + id)
+		}
+		for _, id := range lrep.Missing {
+			o.emitWarn("loc: destino no encontrado (el evento cambió): " + id)
+		}
+	}
 
 	// 4) AVIF conversion
 	if o.Cfg.Avif.Enabled {
@@ -279,6 +305,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	// 8a) portable (staging release dir reused by every installer)
 	releaseDir := filepath.Join(work, "release")
 	san := packager.SanitizeTitle(proj.Title)
+	if o.Variant != "" {
+		san += "-" + o.Variant
+	}
 	var stagedGame string
 	if rt != nil || true {
 		po := packager.Options{
@@ -316,6 +345,10 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		Version:     "1.0.0",
 		ExeName:     taurinrt.ExeName(o.Platform),
 		Description: proj.Title + " (RPG Maker MV, runtime taurin)",
+	}
+	if o.Variant != "" {
+		meta.Title = proj.Title + " [" + o.Variant + "]"
+		meta.Description = meta.Title + " (RPG Maker MV, runtime taurin)"
 	}
 
 	if want("portable") {

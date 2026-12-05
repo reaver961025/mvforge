@@ -14,25 +14,27 @@ import (
 	"strings"
 	"time"
 
-	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/doctor"
 	"github.com/reaver961025/mvforge/pkg/installer"
+	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/packager"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.3.1"
+const version = "0.4.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
 Uso:
   mvforge build    -project DIR [-config FILE] [-platform linux|windows]
                    [-formats portable,web,sfx,deb,appimage,all] [-out DIR] [-level 0-9]
+                   [-variants es,en]  un paquete extra por idioma (loc/<lang>.csv)
   mvforge doctor   -project DIR [-platform linux|windows]
                    diagnostica el proyecto: integridad del núcleo, webview/runtime,
                    tamaños por formato, candidatos a poda, referencias rotas y plugins
@@ -40,6 +42,11 @@ Uso:
   mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
   mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
   mvforge audio    -project DIR     solo convierte audio WAV/M4A a OGG Opus (staging)
+  mvforge loc      extract -project DIR [-out FILE]
+                   vuelca todo el texto traducible (diálogos, nombres, términos del
+                   sistema) a un CSV con IDs estables; re-ejecutar conserva traducciones
+  mvforge loc      apply -project DIR -loc FILE [-out DIR]
+                   inyecta las traducciones del catálogo en una copia del proyecto
   mvforge install  -project DIR     instala el juego directamente en este equipo
   mvforge mcp                       servidor MCP para agentes IA (stdio)
   mvforge mcp-http [-addr :3333]    servidor MCP sobre HTTP streamable
@@ -52,6 +59,8 @@ Flags globales (antes del subcomando no hace falta; van después):
   -platform  linux (default) | windows
   -formats   lista separada por comas: portable,web,sfx,deb,appimage,all
              web = zip con index.html en la raíz, listo para hosts estáticos (itch.io…)
+  -variants  idiomas separados por comas; cada uno busca loc/<lang>.csv junto al
+             proyecto y añade artefactos con sufijo -<lang> (build)
   -out       directorio de salida (default ./dist-cli)
   -level     compresión 7z 0..9 (default: la de la config, 9)
 `
@@ -75,6 +84,8 @@ func main() {
 		cmdConvert(args)
 	case "audio":
 		cmdAudio(args)
+	case "loc":
+		cmdLoc(args)
 	case "install":
 		cmdInstall(args)
 	case "version":
@@ -96,11 +107,11 @@ func main() {
 }
 
 type common struct {
-	project, cfgPath, platform, formats, out string
-	level                                    int
+	project, cfgPath, platform, formats, out, variants string
+	level                                              int
 }
 
-func parseCommon(args []string, withFormats bool) common {
+func parseCommon(args []string, withFormats, withVariants bool) common {
 	fs := flag.NewFlagSet(cmd(), flag.ExitOnError)
 	c := common{platform: "linux", formats: "portable", out: "dist-cli", level: -1}
 	fs.StringVar(&c.project, "project", "", "ruta del proyecto MV")
@@ -108,6 +119,9 @@ func parseCommon(args []string, withFormats bool) common {
 	fs.StringVar(&c.platform, "platform", c.platform, "linux|windows")
 	if withFormats {
 		fs.StringVar(&c.formats, "formats", c.formats, "portable,sfx,deb,appimage,all")
+	}
+	if withVariants {
+		fs.StringVar(&c.variants, "variants", "", "idiomas separados por comas (es,en)")
 	}
 	fs.StringVar(&c.out, "out", c.out, "directorio de salida")
 	fs.IntVar(&c.level, "level", c.level, "nivel de compresión 7z (0..9)")
@@ -155,31 +169,63 @@ func loadCfg(c common) config.Config {
 }
 
 func cmdBuild(args []string) {
-	c := parseCommon(args, true)
-	loadProject(c)
+	c := parseCommon(args, true, true)
+	proj := loadProject(c)
 	cfg := loadCfg(c)
 
-	t0 := time.Now()
-	res, err := pipeline.Run(context.Background(), pipeline.Options{
-		ProjectPath: c.project,
-		Cfg:         cfg,
-		Platform:    c.platform,
-		Formats:     strings.Split(c.formats, ","),
-		OutputDir:   c.out,
-		Parallelism: 0,
-		Report: func(e pipeline.Event) {
-			if e.Level == "warn" {
-				printf("[aviso] %s", e.Detail)
-			} else {
-				printf("[%s] %s", e.Step, e.Detail)
+	variants := []string{}
+	if strings.TrimSpace(c.variants) != "" {
+		for _, v := range strings.Split(c.variants, ",") {
+			if v = strings.TrimSpace(v); v != "" {
+				variants = append(variants, v)
 			}
-		},
-	})
-	if err != nil {
-		fatal("build: %v", err)
+		}
 	}
 
+	t0 := time.Now()
+	runOne := func(variant, locFile string) {
+		if variant != "" {
+			printf("\n=== variante %s ===", variant)
+		}
+		res, err := pipeline.Run(context.Background(), pipeline.Options{
+			ProjectPath: c.project,
+			Cfg:         cfg,
+			Platform:    c.platform,
+			Formats:     strings.Split(c.formats, ","),
+			OutputDir:   c.out,
+			Parallelism: 0,
+			LocFile:     locFile,
+			Variant:     variant,
+			Report: func(e pipeline.Event) {
+				if e.Level == "warn" {
+					printf("[aviso] %s", e.Detail)
+				} else {
+					printf("[%s] %s", e.Step, e.Detail)
+				}
+			},
+		})
+		if err != nil {
+			fatal("build: %v", err)
+		}
+		printSummary(res)
+	}
+
+	runOne("", "")
+	for _, v := range variants {
+		locFile := filepath.Join(proj.Root, "loc", v+".csv")
+		if _, err := os.Stat(locFile); err != nil {
+			fatal("variantes: falta %s (genera el catálogo con 'mvforge loc extract')", locFile)
+		}
+		runOne(v, locFile)
+	}
+	printf("\ntiempo total: %s", time.Since(t0).Round(time.Millisecond))
+}
+
+func printSummary(res *pipeline.Result) {
 	printf("\n=== resumen ===")
+	if res.Loc != nil {
+		printf("loc: %s", res.Loc.Summary())
+	}
 	if res.Avif != nil {
 		printf("avif: %d convertidas, %d fallos, %.1f MB → %.1f MB en %s",
 			res.Avif.Converted, res.Avif.Failed,
@@ -210,11 +256,89 @@ func cmdBuild(args []string) {
 	for _, a := range res.Artifacts {
 		printf("  %-10s %s (%.2f MB)", a.Kind, a.Path, float64(a.Size)/1048576)
 	}
-	printf("tiempo total: %s", time.Since(t0).Round(time.Millisecond))
+}
+
+func cmdLoc(args []string) {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("loc "+sub, flag.ExitOnError)
+	var project, out, locFile string
+	fs.StringVar(&project, "project", "", "ruta del proyecto MV")
+	fs.StringVar(&out, "out", "", "salida (extract: CSV, default <project>/loc/mvforge-textos.csv; apply: directorio, default <project>-loc)")
+	fs.StringVar(&locFile, "loc", "", "catálogo CSV con traducciones (apply)")
+	fs.Parse(args)
+
+	if project == "" {
+		fatal("loc %s: falta -project", sub)
+	}
+	if _, err := mvproject.Detect(project); err != nil {
+		fatal("loc %s: %v", sub, err)
+	}
+
+	switch sub {
+	case "extract":
+		if out == "" {
+			out = filepath.Join(project, "loc", "mvforge-textos.csv")
+		}
+		rep, err := loc.Extract(loc.Options{ProjectDir: project})
+		if err != nil {
+			fatal("loc extract: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			fatal("loc extract: %v", err)
+		}
+		if err := loc.WriteCatalog(out, rep.Rows); err != nil {
+			fatal("loc extract: %v", err)
+		}
+		printf("catálogo: %s", out)
+		printf("textos: %d", rep.Total)
+		names := make([]string, 0, len(rep.Files))
+		for n := range rep.Files {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		files := make([]string, 0, len(names))
+		for _, n := range names {
+			files = append(files, fmt.Sprintf("%s=%d", n, rep.Files[n]))
+		}
+		printf("por archivo: %s", strings.Join(files, ", "))
+		printf("\ntraduce la columna 'translation' (los IDs son estables; re-ejecutar extract conserva lo ya traducido)")
+	case "apply":
+		if locFile == "" {
+			fatal("loc apply: falta -loc (catálogo CSV)")
+		}
+		if out == "" {
+			out = project + "-loc"
+		}
+		printf("copiando el proyecto a %s…", out)
+		if err := os.RemoveAll(out); err != nil {
+			fatal("loc apply: %v", err)
+		}
+		if err := loc.CopyTree(project, out); err != nil {
+			fatal("loc apply: %v", err)
+		}
+		rep, err := loc.Apply(loc.ApplyOptions{ProjectDir: out, CSVPath: locFile})
+		if err != nil {
+			fatal("loc apply: %v", err)
+		}
+		printf("loc: %s de %d textos", rep.Summary(), rep.Total)
+		for _, id := range rep.Stale {
+			printf("[aviso] desfasado (el original cambió): %s", id)
+		}
+		for _, id := range rep.Missing {
+			printf("[aviso] destino no encontrado: %s", id)
+		}
+		printf("proyecto traducido: %s (los originales quedan intactos)", out)
+	default:
+		fatal("loc: subcomando desconocido %q (usa 'loc extract' o 'loc apply')", sub)
+	}
 }
 
 func cmdDoctor(args []string) {
-	c := parseCommon(args, false)
+	c := parseCommon(args, false, false)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
 
@@ -289,7 +413,7 @@ func fmtExtStats(s doctor.ExtStats) string {
 }
 
 func cmdAudio(args []string) {
-	c := parseCommon(args, false)
+	c := parseCommon(args, false, false)
 	proj := loadProject(c)
 	enc, err := audioconv.Find()
 	if err != nil {
@@ -315,7 +439,7 @@ func cmdAudio(args []string) {
 }
 
 func cmdPrune(args []string) {
-	c := parseCommon(args, false)
+	c := parseCommon(args, false, false)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
 	rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{
@@ -332,7 +456,7 @@ func cmdPrune(args []string) {
 }
 
 func cmdConvert(args []string) {
-	c := parseCommon(args, false)
+	c := parseCommon(args, false, false)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
 	bin, err := avifconv.Find(taurinrt.CurrentPlatform(), "amd64")
@@ -365,7 +489,7 @@ func cmdConvert(args []string) {
 }
 
 func cmdInstall(args []string) {
-	c := parseCommon(args, true)
+	c := parseCommon(args, true, false)
 	proj := loadProject(c)
 	// instalar directamente: staging + runtime + InstallLocal
 	cfg := loadCfg(c)

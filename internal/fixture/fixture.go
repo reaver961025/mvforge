@@ -83,26 +83,45 @@ var uiPath = "img/system/Loading.png";
   "gameTitle": "Mini Quest",
   "airship": {"bgm": {"name": "Theme1", "volume": 90, "pitch": 100, "pan": 0}},
   "sounds": {"cursor": {"name": "Cursor", "volume": 80, "pitch": 100, "pan": 0}},
+  "elements": ["Físico", "Fuego"],
+  "terms": {"basic": {"level": "Nivel", "hp": "PV"}, "commands": {"fight": "Pelear"}, "messages": {"alwaysDash": "Correr siempre"}},
   "title1Name": "",
   "boat": {"character": "Boat"}
 }`), 0o644))
 
 	must(os.WriteFile(filepath.Join(root, "data", "Map001.json"), []byte(`{
+  "displayName": "Pradera",
   "parallaxName": "",
   "events": [
     {"name":"EV001","pages":[
       {"image": {"character": "Actor1", "direction": 2, "pattern": 0},
        "list": [
          {"code": 101, "parameters": ["People1", 0, 0, 2]},
-         {"code": 231, "parameters": [1, "Event2", 0, 0, 100, 100, 100, 100, 0, 0]},
-         {"code": 241, "parameters": [{"name": "Theme1", "volume": 90, "pitch": 100, "pan": 0}]}
+         {"code": 401, "parameters": ["¡Hola, héroe!"]},
+         {"code": 401, "parameters": ["¿Vamos a la aventura?"]},
+         {"code": 102, "parameters": [["Sí", "No"], 1]},
+         {"code": 402, "parameters": [0, "Sí"]},
+         {"code": 0, "parameters": []}
+       ]},
+      {"list": [
+         {"code": 108, "parameters": ["NOTA interna: no traducir"]},
+         {"code": 105, "parameters": [true]},
+         {"code": 405, "parameters": ["Texto que se desplaza…"]},
+         {"code": 320, "parameters": [1, "Sir Hero"]},
+         {"code": 355, "parameters": ["var x = 'skip me';"]},
+         {"code": 0, "parameters": []}
        ]}
     ]}
   ]
 }`), 0o644))
 
+	must(os.WriteFile(filepath.Join(root, "data", "Items.json"), []byte(`[
+  null,
+  {"id":1,"animationId":0,"consumable":true,"description":"Recupera 50 PV.","effects":[],"itypeId":1,"name":"Poción","note":"<plugin:keep>","price":100}
+]`), 0o644))
+
 	must(os.WriteFile(filepath.Join(root, "data", "Actors.json"), []byte(`[
-  {"id":1,"name":"Hero","characterName":"Actor1","faceName":"People1"}
+  {"id":1,"name":"Hero","nickname":"Valiente","profile":"El protagonista de la historia.","characterName":"Actor1","faceName":"People1"}
 ]`), 0o644))
 
 	writePNG(must2(os.Create(filepath.Join(root, "img", "system", "Window.png"))))

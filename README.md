@@ -6,6 +6,15 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.4.0: **localización en tiempo de build** (propuesta D del roadmap,
+inspirada en rpg_locale) — `mvforge loc extract` vuelca todo el texto traducible
+(diálogos, opciones, nombres, mensajes del sistema) a un **CSV con IDs estables**;
+`mvforge loc apply` inyecta las traducciones en una copia del proyecto; y
+`mvforge build -variants es,en` genera un paquete por idioma además del base.
+Los comentarios de eventos, llamadas a script y notas de plugins **no** se
+extraen (traducirlos rompería el juego); la opción de condición (402) se
+sincroniza sola con su opción (102) al re-extraer.
+
 Novedades v0.3.1: **codificador de audio vendorizado** — `opusenc` estático
 (opus-tools 0.2 + libopus 1.5.2, licencias BSD, sin glibc dinámica) en
 `third_party/audioconv/`, listo para convertir WAV sin depender del sistema.
@@ -24,6 +33,27 @@ Novedades v0.3.0 (inspirado en el proyecto comunitario
 ```
 mvforge build -project /ruta/al/juego -platform linux -formats portable,web,deb,appimage
 ```
+
+## Localización multiidioma
+
+```bash
+# 1) volcar el texto traducible (re-ejecutar conserva lo ya traducido)
+mvforge loc extract -project /ruta/al/juego          # → loc/mvforge-textos.csv
+
+# 2) traducir la columna "translation" (Excel/Sheets; IDs estables por JSON-pointer)
+
+# 3) aplicar a una copia del proyecto
+mvforge loc apply -project /ruta/al/juego -loc loc/es.csv   # → /ruta/al/juego-loc
+
+# 4) o generar un paquete por idioma además del base
+mvforge build -project /ruta/al/juego -formats web,portable -variants es,en
+#    → Juego-portable.7z, Juego-web.zip (base) + Juego-es-*, Juego-en-*
+```
+
+El catálogo tiene columnas `id,original,translation,ref` (RFC 4180, BOM UTF-8).
+Un texto solo se aplica si el original sigue idéntico; los desfasados se
+reportan y se dejan en el idioma original. Textos repetidos (p. ej. una opción
+y su condición) comparten traducción automáticamente en la siguiente extracción.
 
 ## Qué hace (pipeline)
 
