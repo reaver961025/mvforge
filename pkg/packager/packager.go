@@ -40,10 +40,10 @@ type Options struct {
 
 // Result of a packaging run.
 type Result struct {
-	Dir       string // staged release directory
-	Archive   string // .7z path
-	Bytes     int64
-	Files     int
+	Dir     string // staged release directory
+	Archive string // .7z path
+	Bytes   int64
+	Files   int
 }
 
 // Find7zz locates the vendored 7zz binary (third_party/7zz/7zz or 7zz.exe).
@@ -301,6 +301,17 @@ func copyTree(src, dst string) error {
 func copyFile(src, dst string, perm os.FileMode) error {
 	if _, err := os.Stat(src); err != nil {
 		return err
+	}
+	// staging→release comparte filesystem y los archivos ya no se
+	// modifican: hardlink primero (ahorra espacio y tiempo). Los symlinks
+	// se copian de verdad para no embutir rutas ajenas en el release.
+	if st, err := os.Lstat(src); err == nil && st.Mode()&os.ModeSymlink == 0 {
+		if os.MkdirAll(filepath.Dir(dst), 0o755) == nil {
+			if err := os.Link(src, dst); err == nil {
+				return nil
+			}
+			// EXDEV u otro fallo → copia real abajo
+		}
 	}
 	in, err := os.Open(src)
 	if err != nil {

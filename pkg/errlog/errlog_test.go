@@ -106,4 +106,11 @@ func TestBootstrapInHead(t *testing.T) {
 	if iHead < 0 || iBoot < 0 || iBoot < iHead || (iBody >= 0 && iBoot > iBody) {
 		t.Errorf("bootstrap mal ubicado:\n%s", src)
 	}
+	// el JS crudo debe quedar dentro de un <script>: sin etiquetas el
+	// navegador lo pintaría como texto plano en el body (regresión 0.8.0)
+	iScript := strings.Index(src, "<script>")
+	iScriptEnd := strings.LastIndex(src, "</script>")
+	if iScript < 0 || iBoot < iScript || iBoot > iScriptEnd {
+		t.Errorf("bootstrap fuera de <script>:\n%s", src)
+	}
 }

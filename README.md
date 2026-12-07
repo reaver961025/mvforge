@@ -6,6 +6,17 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.8.1:
+- **fix crítico del parche errlog**: el bootstrap de errores se inyectaba en
+  `index.html` como JS crudo **sin `<script>`** y el navegador lo pintaba
+  como texto plano (la pantalla quedaba en texto). Ahora va envuelto en
+  `<script>…</script>` y hay test de regresión. Detectado abriendo un
+  release real en Xvfb.
+- **packager con hardlinks** staging→release (mismo filesystem): los
+  releases de juegos grandes necesitan la mitad de espacio y tiempo.
+- runtime windows `taurin.exe` vendored de nuevo en `third_party/taurin-bin/windows/`
+  (los releases del CLI de Windows ya empaquetan runtime).
+
 Novedades v0.8.0: **elección del runtime de escritorio** (Tauri 3.0 ya trae
 dos runtimes listos):
 - **wry** (default): el WebView del sistema — WebView2 (Windows),

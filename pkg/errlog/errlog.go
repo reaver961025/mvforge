@@ -116,19 +116,22 @@ func appendManifestEntry(src string) (string, error) {
 
 var headRe = regexp.MustCompile(`(?is)(<head[^>]*>)`)
 
-// injectBootstrap places the snippet right after <head>.
+// injectBootstrap places the snippet right after <head>. The JS body needs
+// its own <script> wrapper: raw JavaScript inside the HTML would render as
+// plain text (the browser would never execute it).
 func injectBootstrap(src string) (string, error) {
 	loc := headRe.FindStringIndex(src)
+	snippet := "<script>\n" + BootstrapSource() + "\n</script>"
 	if loc == nil {
 		// fallback: after <html...> or at the very beginning
 		if i := strings.Index(strings.ToLower(src), "<html"); i >= 0 {
 			if j := strings.Index(src[i:], ">"); j >= 0 {
 				at := i + j + 1
-				return src[:at] + "\n" + BootstrapSource() + "\n" + src[at:], nil
+				return src[:at] + "\n" + snippet + "\n" + src[at:], nil
 			}
 		}
-		return "\n" + BootstrapSource() + "\n" + src, nil
+		return "\n" + snippet + "\n" + src, nil
 	}
 	at := loc[1]
-	return src[:at] + "\n" + BootstrapSource() + "\n" + src[at:], nil
+	return src[:at] + "\n" + snippet + "\n" + src[at:], nil
 }

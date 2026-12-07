@@ -26,7 +26,7 @@ func fakeRuntime(t *testing.T) string {
 func TestSanitizeTitle(t *testing.T) {
 	cases := map[string]string{
 		"Claire's Quest":  "Claire's_Quest",
-		"a/b\\c:d*e?f\"g":  "a_b_c_d_e_f_g",
+		"a/b\\c:d*e?f\"g": "a_b_c_d_e_f_g",
 		"":                "Game",
 		"  Mini Quest  ":  "Mini_Quest",
 	}
@@ -41,9 +41,9 @@ func TestStageLayout(t *testing.T) {
 	m := fixture.New(t.TempDir())
 	release := t.TempDir()
 	gameDir, err := packager.Stage(release, m.Root, packager.Options{
-		Platform:    "linux",
-		GameTitle:   "Mini Quest",
-		RuntimeExe:  fakeRuntime(t),
+		Platform:      "linux",
+		GameTitle:     "Mini Quest",
+		RuntimeExe:    fakeRuntime(t),
 		RuntimeLibDir: "",
 	})
 	if err != nil {
