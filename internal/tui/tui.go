@@ -237,6 +237,13 @@ func (m *model) View() string {
 			if r.Webview != nil {
 				b.WriteString("webview: " + r.Webview.Summary() + "\n")
 			}
+			if r.RuntimeEngine != "" {
+				if r.RuntimeEngine == "cef" {
+					b.WriteString("runtime: cef (Chromium embebido)\n")
+				} else {
+					b.WriteString("runtime: wry (WebView del sistema)\n")
+				}
+			}
 			b.WriteString("\nartefactos (dist-cli/):\n")
 			for _, a := range r.Artifacts {
 				b.WriteString(fmt.Sprintf("  %-10s %s (%.2f MB)\n", a.Kind, a.Path, float64(a.Size)/1048576))

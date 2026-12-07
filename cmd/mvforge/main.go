@@ -29,7 +29,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
@@ -118,8 +118,8 @@ func main() {
 }
 
 type common struct {
-	project, cfgPath, platform, formats, out, variants string
-	level                                              int
+	project, cfgPath, platform, formats, out, variants, runtime string
+	level                                                       int
 }
 
 func parseCommon(args []string, withFormats, withVariants bool) common {
@@ -128,6 +128,7 @@ func parseCommon(args []string, withFormats, withVariants bool) common {
 	fs.StringVar(&c.project, "project", "", "ruta del proyecto MV")
 	fs.StringVar(&c.cfgPath, "config", "", "ruta a mvforge.toml")
 	fs.StringVar(&c.platform, "platform", c.platform, "linux|windows")
+	fs.StringVar(&c.runtime, "runtime", "", "wry|cef (wry = WebView del sistema; cef = Chromium embebido, default: config)")
 	if withFormats {
 		fs.StringVar(&c.formats, "formats", c.formats, "portable,sfx,deb,appimage,all")
 	}
@@ -183,6 +184,9 @@ func cmdBuild(args []string) {
 	c := parseCommon(args, true, true)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
+	if c.runtime != "" {
+		cfg.Runtime.Engine = c.runtime
+	}
 
 	variants := []string{}
 	if strings.TrimSpace(c.variants) != "" {

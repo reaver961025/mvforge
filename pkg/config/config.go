@@ -84,6 +84,14 @@ type Package struct {
 type Runtime struct {
 	// Platforms to emit: windows, linux (defaults both).
 	Platforms []string `toml:"platforms"`
+	// Engine picks the taurin runtime flavor: "wry" (default — the system
+	// WebView: WebView2, WKWebView, WebKitGTK) or "cef" (Tauri 3.0
+	// tauri-runtime-cef — the release bundles its own Chromium build).
+	Engine string `toml:"engine"`
+	// CefDir is the CEF distribution installed next to the cef runtime
+	// (icudtl.dat, libcef.so/libcef.dll, chrome_elf.dll, *.pak, locales/…).
+	// Relative paths resolve against the project root.
+	CefDir string `toml:"cef_dir"`
 }
 
 // Default returns the built-in configuration.
@@ -113,6 +121,7 @@ func Default() Config {
 		},
 		Runtime: Runtime{
 			Platforms: []string{"linux", "windows"},
+			Engine:    "wry",
 		},
 	}
 }

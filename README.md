@@ -6,6 +6,23 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.8.0: **elección del runtime de escritorio** (Tauri 3.0 ya trae
+dos runtimes listos):
+- **wry** (default): el WebView del sistema — WebView2 (Windows),
+  WKWebView (macOS), WebKitGTK (Linux). Es el `taurin` de siempre, con
+  libdav1d para el fallback AVIF.
+- **cef**: el release lleva **su propio Chromium** (Tauri 3.0
+  `tauri-runtime-cef`). El binario se compila aparte con
+  `scripts/build_taurin_cef_<plat>.sh` (queda en `taurin-bin/<plat>/taurin-cef`)
+  y la distribución CEF se aporta con `[runtime] cef_dir`
+  (`icudtl.dat`, `libcef.so/libcef.dll`, `chrome_elf.dll`, `*.pak`, `locales/…`).
+  mvforge **valida el bundle** (lista los archivos que faltan) y lo instala
+  junto al lanzador. Elegir cef sin binario/bundle es un **error claro**,
+  nunca un fallback silencioso a wry.
+- CLI: `mvforge build -runtime wry|cef`; GUI: selector "Runtime de
+  escritorio" + campo de distribución CEF; doctor: muestra ambos flavors
+  (`wry: …; cef: …`); el resumen TUI/GUI reporta el engine del release.
+
 Novedades v0.7.0: **detección y actualización del core del motor** — si el
 proyecto usa un core modernizado (RPG-MV-Ace con Pixi v8/WebGPU, rebuilds de
 pixi 5.3, …) o quieres subirlo, mvforge ya lo maneja:
@@ -88,6 +105,22 @@ mvforge loc apply -project /ruta/al/juego -loc loc/es.csv   # → /ruta/al/juego
 mvforge build -project /ruta/al/juego -formats web,portable -variants es,en
 #    → Juego-portable.7z, Juego-web.zip (base) + Juego-es-*, Juego-en-*
 ```
+
+## Runtime: wry o cef
+
+```bash
+mvforge build -project /ruta/al/juego                     # wry (default)
+mvforge build -project /ruta/al/juego -runtime cef        # Chromium embebido
+# mvforge.toml:
+#   [runtime]
+#   engine = "cef"
+#   cef_dir = "/ruta/a/cef-dist"   # icudtl.dat, libcef.*, *.pak, locales/
+```
+
+El binario cef se compila con `scripts/build_taurin_cef_linux.sh` /
+`build_taurin_cef_windows.sh` (misma cadena de herramientas que el wry,
+feature `runtime-cef` de Tauri 3.0). Con cef el AVIF lo decodifica el propio
+Chromium; con wry sigue funcionando el fallback dav1d de taurin.
 
 ## Core del motor actualizado
 

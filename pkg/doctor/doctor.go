@@ -112,16 +112,23 @@ func Run(root string, o Options) (*Report, error) {
 
 	wv := webviewcheck.Check()
 	rep.Webview = &wv
-	if rt, err := taurinrt.Find(o.Platform); err == nil {
+	parts := []string{}
+	if rt, err := taurinrt.FindEngine(o.Platform, taurinrt.EngineWry); err == nil {
 		sum, _ := rt.SHA256()
 		prefix := ""
 		if len(sum) >= 16 {
 			prefix = sum[:16]
 		}
-		rep.Runtime = fmt.Sprintf("%s (sha256 %s…)", rt.ExePath(), prefix)
+		parts = append(parts, fmt.Sprintf("wry: %s (sha256 %s…)", rt.ExePath(), prefix))
 	} else {
-		rep.Runtime = fmt.Sprintf("no vendorizado para %s: %v", o.Platform, err)
+		parts = append(parts, "wry: no vendorizado")
 	}
+	if rt, err := taurinrt.FindEngine(o.Platform, taurinrt.EngineCef); err == nil {
+		parts = append(parts, fmt.Sprintf("cef: %s", rt.ExePath()))
+	} else {
+		parts = append(parts, "cef: no vendorizado (scripts/build_taurin_cef_<plat>.sh)")
+	}
+	rep.Runtime = strings.Join(parts, "; ")
 
 	rep.Warnings = buildWarnings(rep)
 	return rep, nil

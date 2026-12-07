@@ -9,6 +9,8 @@
   let patches = $state({ resolution: false, preload: false });
   let errlog = $state(true);
   let coreDir = $state('');
+  let runtimeEngine = $state('wry');
+  let cefDir = $state('');
 
   let locCsv = $state('');
   let locOut = $state('');
@@ -105,6 +107,8 @@
         patches: selectedPatches(),
         errlog,
         core_dir: coreDir || undefined,
+        runtime_engine: runtimeEngine,
+        runtime_cef_dir: runtimeEngine === 'cef' && cefDir ? cefDir : undefined,
       });
       listenEvents();
     } catch (e) {
@@ -204,6 +208,20 @@
         <label class="radio"><input type="radio" value="windows" bind:group={platform} /> Windows</label>
       </div>
 
+      <label>Runtime de escritorio (taurin)</label>
+      <div class="row">
+        <label class="radio"><input type="radio" value="wry" bind:group={runtimeEngine} /> wry — WebView del sistema</label>
+        <label class="radio"><input type="radio" value="cef" bind:group={runtimeEngine} /> cef — Chromium embebido</label>
+      </div>
+      {#if runtimeEngine === 'cef'}
+        <label>Distribución CEF (requerida por el runtime cef)</label>
+        <input type="text" bind:value={cefDir} placeholder="ruta con icudtl.dat, libcef.*, chrome_elf.dll, *.pak, locales/…" />
+        <p class="hint">
+          El binario del runtime cef (<code>taurin-cef</code>) se compila con
+          <code>scripts/build_taurin_cef_&lt;plat&gt;.sh</code> (Tauri 3.0, tauri-runtime-cef).
+        </p>
+      {/if}
+
       <label>Formatos de salida</label>
       <div class="row">
         <label class="check"><input type="checkbox" bind:checked={formats.portable} /> portable 7z</label>
@@ -293,6 +311,9 @@
         {/if}
         {#if result.core}
           <p>🧩 Core: {result.core.text}</p>
+        {/if}
+        {#if result.runtime_engine}
+          <p>🚀 Runtime: {result.runtime_engine === 'cef' ? 'cef — Chromium embebido' : 'wry — WebView del sistema'}</p>
         {/if}
         <p>📋 error.log plugin: {result.errlog ? 'inyectado ✓' : 'no'}</p>
         <table>

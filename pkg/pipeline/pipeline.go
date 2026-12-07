@@ -67,20 +67,21 @@ type Options struct {
 
 // Result summarizes the whole run.
 type Result struct {
-	Project    *mvproject.Project       `json:"project"`
-	Webview    *webviewcheck.Result     `json:"webview"`
-	Avif       *AvifSummary             `json:"avif"`
-	Audio      *AudioSummary            `json:"audio"`
-	Rewrite    *refrewrite.Stats        `json:"rewrite"`
-	Prune      *assetaudit.Report       `json:"prune"`
-	ErrLog     bool                     `json:"errlog"`
-	Patches    []string                 `json:"patches"`
-	Core       *corecheck.UpgradeReport `json:"core,omitempty"`
-	Loc        *loc.ApplyReport         `json:"loc,omitempty"`
-	StagingDir string                   `json:"staging_dir"`
-	StagedGame string                   `json:"staged_game"`
-	Runtime    *taurinrt.Runtime        `json:"-"`
-	Artifacts  []Artifact               `json:"artifacts"`
+	Project       *mvproject.Project       `json:"project"`
+	Webview       *webviewcheck.Result     `json:"webview"`
+	Avif          *AvifSummary             `json:"avif"`
+	Audio         *AudioSummary            `json:"audio"`
+	Rewrite       *refrewrite.Stats        `json:"rewrite"`
+	Prune         *assetaudit.Report       `json:"prune"`
+	ErrLog        bool                     `json:"errlog"`
+	Patches       []string                 `json:"patches"`
+	Core          *corecheck.UpgradeReport `json:"core,omitempty"`
+	RuntimeEngine string                   `json:"runtime_engine"`
+	Loc           *loc.ApplyReport         `json:"loc,omitempty"`
+	StagingDir    string                   `json:"staging_dir"`
+	StagedGame    string                   `json:"staged_game"`
+	Runtime       *taurinrt.Runtime        `json:"-"`
+	Artifacts     []Artifact               `json:"artifacts"`
 }
 
 // AudioSummary aggregates WAV→Opus conversion results.
@@ -313,12 +314,39 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if err := os.MkdirAll(o.OutputDir, 0o755); err != nil {
 		return nil, err
 	}
-	rt, err := taurinrt.Find(o.Platform)
+	engine := o.Cfg.Runtime.Engine
+	if engine == "" {
+		engine = taurinrt.EngineWry
+	}
+	if !taurinrt.ValidEngine(engine) {
+		return nil, fmt.Errorf("runtime %q desconocido (usa wry o cef)", engine)
+	}
+	rt, err := taurinrt.FindEngine(o.Platform, engine)
 	if err != nil {
+		if engine == taurinrt.EngineCef {
+			// el usuario pidió cef explícitamente: sin binario no hay
+			// fallback silencioso a wry
+			return nil, fmt.Errorf("runtime cef: %w", err)
+		}
 		o.emitWarn("runtime taurin no vendored para " + o.Platform + " — solo se empaqueta el juego (sin runtime)")
 		rt = nil
 	}
+	if rt != nil && engine == taurinrt.EngineCef {
+		cefDir := o.Cfg.Runtime.CefDir
+		if cefDir == "" {
+			return nil, fmt.Errorf("runtime cef: falta [runtime] cef_dir con la distribución CEF (icudtl.dat, libcef.*, chrome_elf.dll, *.pak)")
+		}
+		if !filepath.IsAbs(cefDir) {
+			cefDir = filepath.Join(proj.Root, cefDir)
+		}
+		if err := taurinrt.ValidateCefBundle(cefDir, o.Platform); err != nil {
+			return nil, err
+		}
+		rt.CefDir = cefDir
+		o.emit("runtime", "runtime cef: Chromium embebido desde "+cefDir, 0.9)
+	}
 	res.Runtime = rt
+	res.RuntimeEngine = engine
 
 	formats := o.Formats
 	if len(formats) == 0 {
@@ -348,7 +376,11 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		}
 		if rt != nil {
 			po.RuntimeExe = rt.ExePath()
-			po.RuntimeLibDir = filepath.Join(rt.Dir, "lib")
+			// libdav1d del bundle (wry); un flavor sin lib/ (cef) se omite
+			if libDir := filepath.Join(rt.Dir, "lib"); libExists(libDir) {
+				po.RuntimeLibDir = libDir
+			}
+			po.RuntimeCefDir = rt.CefDir
 			if o.Platform == "windows" {
 				// WebView2Loader.dll y demás DLLs junto al exe
 				dlls, _ := filepath.Glob(filepath.Join(rt.Dir, "*.dll"))
@@ -542,4 +574,10 @@ func copyFile(src, dst string, perm ...os.FileMode) error {
 	defer out.Close()
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// libExists reports whether the runtime bundle ships its lib/ directory.
+func libExists(dir string) bool {
+	st, err := os.Stat(dir)
+	return err == nil && st.IsDir()
 }

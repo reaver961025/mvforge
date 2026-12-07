@@ -107,10 +107,14 @@ func TestHandleLocDryRunAndApply(t *testing.T) {
 func TestCfgFromPatchesAndErrLog(t *testing.T) {
 	tr := true
 	fa := false
-	in := guiapi.BuildIn{Patches: []string{"resolution", "preload"}, ErrLog: &fa, CoreDir: "/ruta/ace"}
+	in := guiapi.BuildIn{Patches: []string{"resolution", "preload"}, ErrLog: &fa, CoreDir: "/ruta/ace",
+		RuntimeEngine: "cef", RuntimeCefDir: "/ruta/cef"}
 	cfg := guiapi.CfgFrom(in)
 	if len(cfg.Patches.Enabled) != 2 || cfg.ErrorLog.Enabled || cfg.Core.UpgradeDir != "/ruta/ace" {
 		t.Errorf("cfg = %+v", cfg)
+	}
+	if cfg.Runtime.Engine != "cef" || cfg.Runtime.CefDir != "/ruta/cef" {
+		t.Errorf("runtime cfg = %+v", cfg.Runtime)
 	}
 	cfg = guiapi.CfgFrom(guiapi.BuildIn{ErrLog: &tr})
 	if !cfg.ErrorLog.Enabled || len(cfg.Patches.Enabled) != 0 {
@@ -119,6 +123,11 @@ func TestCfgFromPatchesAndErrLog(t *testing.T) {
 	cfg = guiapi.CfgFrom(guiapi.BuildIn{})
 	if !cfg.ErrorLog.Enabled || cfg.Core.UpgradeDir != "" {
 		t.Errorf("sin campos opcionales debe quedarse en los defaults (errlog=true, core vacío)")
+	}
+	// engine inválido se ignora y cae en el default wry
+	cfg = guiapi.CfgFrom(guiapi.BuildIn{RuntimeEngine: "electron"})
+	if cfg.Runtime.Engine != "wry" {
+		t.Errorf("engine inválido = %q", cfg.Runtime.Engine)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
 	"net"
 	"net/http"
@@ -118,14 +119,16 @@ func (s *Server) Handler() http.Handler {
 }
 
 type BuildIn struct {
-	Project  string         `json:"project"`
-	Platform string         `json:"platform"`
-	Formats  []string       `json:"formats"`
-	Out      string         `json:"out"`
-	Quality  map[string]int `json:"quality"`
-	Patches  []string       `json:"patches"`
-	ErrLog   *bool          `json:"errlog"`
-	CoreDir  string         `json:"core_dir"`
+	Project       string         `json:"project"`
+	Platform      string         `json:"platform"`
+	Formats       []string       `json:"formats"`
+	Out           string         `json:"out"`
+	Quality       map[string]int `json:"quality"`
+	Patches       []string       `json:"patches"`
+	ErrLog        *bool          `json:"errlog"`
+	CoreDir       string         `json:"core_dir"`
+	RuntimeEngine string         `json:"runtime_engine"`
+	RuntimeCefDir string         `json:"runtime_cef_dir"`
 }
 
 // CfgFrom maps the API input onto the pipeline configuration.
@@ -139,6 +142,10 @@ func CfgFrom(in BuildIn) config.Config {
 	}
 	cfg.Patches.Enabled = in.Patches
 	cfg.Core.UpgradeDir = in.CoreDir
+	if taurinrt.ValidEngine(in.RuntimeEngine) {
+		cfg.Runtime.Engine = in.RuntimeEngine
+	}
+	cfg.Runtime.CefDir = in.RuntimeCefDir
 	return cfg
 }
 

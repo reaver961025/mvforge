@@ -29,6 +29,10 @@ type Options struct {
 	// RuntimeExtras (optional) are files copied alongside the runtime
 	// executable (e.g. WebView2Loader.dll for Windows).
 	RuntimeExtras []string
+	// RuntimeCefDir (optional) is the CEF distribution (libcef, icudtl.dat,
+	// *.pak, locales/…) installed next to the runtime when the release uses
+	// the cef flavor (Tauri 3.0 tauri-runtime-cef).
+	RuntimeCefDir string
 	// Readme/License text files (optional, copied verbatim).
 	ReadmeFile  string
 	LicenseFile string
@@ -112,6 +116,12 @@ func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
 	if o.Platform == "linux" && o.RuntimeLibDir != "" {
 		if err := copyTree(o.RuntimeLibDir, filepath.Join(gameDir, "lib")); err != nil {
 			return "", fmt.Errorf("packager: lib: %w", err)
+		}
+	}
+	// distribución CEF junto al runtime (flavor cef)
+	if o.RuntimeCefDir != "" {
+		if err := copyTree(o.RuntimeCefDir, gameDir); err != nil {
+			return "", fmt.Errorf("packager: bundle CEF: %w", err)
 		}
 	}
 	// archivos extra junto al runtime (WebView2Loader.dll …)
