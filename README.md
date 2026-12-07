@@ -6,6 +6,19 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.5.0: **registro de parches de motor opcionales** (propuesta E del
+roadmap) — la inyección del logger de errores se generaliza en un registro de
+parches versionados y **opt-in** (`mvforge patches list`). Se estrenan dos:
+- **`resolution`** (escalado dinámico de resolución): canvas nítido
+  (nearest-neighbor) y letterbox que respeta el aspecto lógico. Solo CSS: no
+  anula funciones del motor, así que no rompe plugins heredados.
+- **`preload`** (precarga agresiva): genera `img/mvforge_manifest.json` con las
+  imágenes que sobreviven a la poda (png/jpg/avif, nombres lógicos) y precarga
+  los bitmaps en segundo plano de uno en uno para eliminar tirones.
+- **`errlog`** sigue siendo un parche más (v1.1.0), activo por defecto vía
+  `[error_log] enabled`; actívalos con `[patches] enabled = ["resolution",
+  "preload"]` en mvforge.toml.
+
 Novedades v0.4.0: **localización en tiempo de build** (propuesta D del roadmap,
 inspirada en rpg_locale) — `mvforge loc extract` vuelca todo el texto traducible
 (diálogos, opciones, nombres, mensajes del sistema) a un **CSV con IDs estables**;
@@ -49,6 +62,19 @@ mvforge loc apply -project /ruta/al/juego -loc loc/es.csv   # → /ruta/al/juego
 mvforge build -project /ruta/al/juego -formats web,portable -variants es,en
 #    → Juego-portable.7z, Juego-web.zip (base) + Juego-es-*, Juego-en-*
 ```
+
+## Parches de motor opcionales
+
+```bash
+mvforge patches list                                  # registro (ID, versión, descripción)
+mvforge build -project /ruta/al/juego -formats web    # aplica [patches] enabled sobre la copia staging
+```
+
+Cada parche está versionado, es idempotente y se aplica **solo sobre la copia
+staging** (el proyecto fuente nunca se modifica). Los dos nuevos evitan
+anular funciones del motor para convivir con plugins heredados; `preload`
+usa el patrón estándar de alias de `Scene_Boot` y está pensado para juegos
+sin cifrar.
 
 El catálogo tiene columnas `id,original,translation,ref` (RFC 4180, BOM UTF-8).
 Un texto solo se aplica si el original sigue idéntico; los desfasados se

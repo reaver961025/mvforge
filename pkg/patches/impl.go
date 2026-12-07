@@ -1,0 +1,137 @@
+package patches
+
+import (
+	"embed"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/reaver961025/mvforge/pkg/errlog"
+)
+
+//go:embed resolution.js preloader.js
+var assets embed.FS
+
+func mustRead(name string) string {
+	b, err := assets.ReadFile(name)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// errlogPatch wraps the existing error-logger injection as a registry entry.
+// Its on/off state follows the legacy [error_log] config switch.
+func errlogPatch() *Patch {
+	return &Patch{
+		ID:          "errlog",
+		Name:        "registro de errores en runtime",
+		Description: "Escribe error.log con stack traces junto al ejecutable (plugin + arranque temprano en index.html). Controlado por [error_log] enabled.",
+		Version:     "1.1.0",
+		DefaultOn:   true,
+		Apply: func(root string) (bool, error) {
+			return errlog.Inject(root)
+		},
+	}
+}
+
+// resolutionPatch is the dynamic resolution scaling patch: pure CSS (pixel
+// art crispness + aspect-preserving letterbox). It overrides no engine
+// function, so it cannot conflict with legacy plugins.
+func resolutionPatch() *Patch {
+	return &Patch{
+		ID:          "resolution",
+		Name:        "escalado dinámico de resolución",
+		Description: "Canvas nítido (nearest-neighbor) y letterbox que respeta el aspecto lógico al reescalar. Solo CSS: no anula funciones del motor.",
+		Version:     "1.0.0",
+		Apply: func(root string) (bool, error) {
+			return WritePlugin(root, "MVForgeResolution.js", mustRead("resolution.js"),
+				"MVForgeResolution", "Dynamic resolution scaling, crisp pixels and letterbox (mvforge patch)")
+		},
+	}
+}
+
+// preloadPatch is the aggressive preloading patch: a build-time manifest of
+// every surviving image plus a runtime plugin that preloads them in the
+// background so bitmaps come from cache instead of hitching mid-game.
+func preloadPatch() *Patch {
+	return &Patch{
+		ID:          "preload",
+		Name:        "precarga agresiva de gráficos",
+		Description: "Genera img/mvforge_manifest.json (solo imágenes que sobreviven a la poda) y precarga los bitmaps en segundo plano, de uno en uno.",
+		Version:     "1.0.0",
+		Apply: func(root string) (bool, error) {
+			if err := writeManifest(root); err != nil {
+				return false, err
+			}
+			return WritePlugin(root, "MVForgePreloader.js", mustRead("preloader.js"),
+				"MVForgePreloader", "Aggressive background image preloading from mvforge manifest (mvforge patch)")
+		},
+	}
+}
+
+// writeManifest scans <root>/img/<subfolder>/*.png|jpg and writes
+// <root>/img/mvforge_manifest.json with the survivor list.
+func writeManifest(root string) error {
+	imgDir := filepath.Join(root, "img")
+	entries, err := os.ReadDir(imgDir)
+	if os.IsNotExist(err) {
+		return os.WriteFile(filepath.Join(imgDir, "mvforge_manifest.json"), []byte("{}"), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	manifest := map[string][]string{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(imgDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, f := range files {
+			n := f.Name()
+			if f.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(n))
+			// acepta .png/.jpg (sin conversión) y .avif (tras el paso AVIF
+			// del pipeline); el nombre lógico es el mismo para el runtime.
+			if ext != ".png" && ext != ".jpg" && ext != ".avif" {
+				continue
+			}
+			names = append(names, strings.TrimSuffix(n, filepath.Ext(n)))
+		}
+		sort.Strings(names)
+		if len(names) > 0 {
+			manifest[e.Name()] = names
+		}
+	}
+	var b strings.Builder
+	b.WriteString("{")
+	first := true
+	keys := make([]string, 0, len(manifest))
+	for k := range manifest {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !first {
+			b.WriteString(",")
+		}
+		first = false
+		b.WriteString(`"` + k + `":[`)
+		for i, n := range manifest[k] {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`"` + n + `"`)
+		}
+		b.WriteString("]")
+	}
+	b.WriteString("}\n")
+	return os.WriteFile(filepath.Join(imgDir, "mvforge_manifest.json"), []byte(b.String()), 0o644)
+}

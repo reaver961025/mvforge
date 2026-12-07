@@ -124,7 +124,7 @@ func TestPipelineMiniProject(t *testing.T) {
 	for _, e := range events {
 		steps[e.Step] = true
 	}
-	for _, s := range []string{"detect", "convert", "rewrite", "prune", "errlog", "package", "done"} {
+	for _, s := range []string{"detect", "convert", "rewrite", "prune", "patch", "package", "done"} {
 		if !steps[s] {
 			t.Errorf("sin evento de paso %q", s)
 		}

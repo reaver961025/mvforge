@@ -22,11 +22,11 @@ import (
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
-	"github.com/reaver961025/mvforge/pkg/errlog"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/packager"
+	"github.com/reaver961025/mvforge/pkg/patches"
 	"github.com/reaver961025/mvforge/pkg/refrewrite"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
@@ -73,6 +73,7 @@ type Result struct {
 	Rewrite    *refrewrite.Stats    `json:"rewrite"`
 	Prune      *assetaudit.Report   `json:"prune"`
 	ErrLog     bool                 `json:"errlog"`
+	Patches    []string             `json:"patches"`
 	Loc        *loc.ApplyReport     `json:"loc,omitempty"`
 	StagingDir string               `json:"staging_dir"`
 	StagedGame string               `json:"staged_game"`
@@ -269,13 +270,25 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		o.emit("prune", fmt.Sprintf("poda: %s (se eliminaron %d archivos)", rep.Summary(), n), 0.62)
 	}
 
-	// 7) error logger
-	if o.Cfg.ErrorLog.Enabled {
-		o.emit("errlog", "inyectando el logger de errores…", 0.65)
-		if _, err := errlog.Inject(staging); err != nil {
-			return nil, err
+	// 7) engine patches (registry; errlog keeps its legacy [error_log] switch)
+	active := patches.Select(o.Cfg.ErrorLog.Enabled, o.Cfg.Patches.Enabled)
+	for _, id := range o.Cfg.Patches.Enabled {
+		if patches.Get(id) == nil {
+			o.emitWarn("patches: desconocido " + id + " (disponibles: " +
+				strings.Join(patches.IDs(), ", ") + ")")
 		}
-		res.ErrLog = true
+	}
+	for _, p := range active {
+		o.emit("patch", fmt.Sprintf("parche %s v%s: %s…", p.ID, p.Version, p.Name), 0.65)
+		changed, err := p.Apply(staging)
+		if err != nil {
+			return nil, fmt.Errorf("parche %s: %w", p.ID, err)
+		}
+		_ = changed
+		res.Patches = append(res.Patches, p.ID+":"+p.Version)
+		if p.ID == "errlog" {
+			res.ErrLog = true
+		}
 	}
 
 	// 8) runtime + packaging

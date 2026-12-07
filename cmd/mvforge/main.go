@@ -23,11 +23,12 @@ import (
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/packager"
+	"github.com/reaver961025/mvforge/pkg/patches"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
@@ -47,6 +48,7 @@ Uso:
                    sistema) a un CSV con IDs estables; re-ejecutar conserva traducciones
   mvforge loc      apply -project DIR -loc FILE [-out DIR]
                    inyecta las traducciones del catálogo en una copia del proyecto
+  mvforge patches  list              parches de motor opcionales disponibles (registro)
   mvforge install  -project DIR     instala el juego directamente en este equipo
   mvforge mcp                       servidor MCP para agentes IA (stdio)
   mvforge mcp-http [-addr :3333]    servidor MCP sobre HTTP streamable
@@ -86,6 +88,8 @@ func main() {
 		cmdAudio(args)
 	case "loc":
 		cmdLoc(args)
+	case "patches":
+		cmdPatches(args)
 	case "install":
 		cmdInstall(args)
 	case "version":
@@ -255,6 +259,29 @@ func printSummary(res *pipeline.Result) {
 	printf("\nartefactos:")
 	for _, a := range res.Artifacts {
 		printf("  %-10s %s (%.2f MB)", a.Kind, a.Path, float64(a.Size)/1048576)
+	}
+}
+
+func cmdPatches(args []string) {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "list", "":
+		printf("parches de motor disponibles (se aplican en orden de registro):")
+		for _, p := range patches.Registry {
+			def := ""
+			if p.DefaultOn {
+				def = " [activo por defecto; se controla con [error_log]]"
+			}
+			printf("  %-10s v%-6s %s%s", p.ID, p.Version, p.Name, def)
+			printf("             %s", p.Description)
+		}
+		printf("\nactiva parches con [patches] enabled = [\"resolution\", \"preload\"] en mvforge.toml;")
+		printf("se aplican sobre la copia staging (el proyecto fuente nunca se toca).")
+	default:
+		fatal("patches: subcomando desconocido %q (solo hay 'list')", sub)
 	}
 }
 

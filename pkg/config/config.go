@@ -17,8 +17,17 @@ type Config struct {
 	Audio    Audio    `toml:"audio"`
 	Prune    Prune    `toml:"prune"`
 	ErrorLog ErrorLog `toml:"error_log"`
+	Patches  Patches  `toml:"patches"`
 	Package  Package  `toml:"package"`
 	Runtime  Runtime  `toml:"runtime"`
+}
+
+// Patches selects optional engine patches (see pkg/patches).
+type Patches struct {
+	// Enabled lists opt-in patch IDs applied to the staged copy, e.g.
+	// ["resolution", "preload"]. The errlog patch follows [error_log]
+	// instead; unknown IDs warn and are skipped.
+	Enabled []string `toml:"enabled"`
 }
 
 // Audio controls WAV -> OGG Opus conversion.
@@ -31,17 +40,17 @@ type Audio struct {
 
 // Avif controls PNG/JPG -> AVIF conversion.
 type Avif struct {
-	Enabled       bool           `toml:"enabled"`
-	DefaultQuality int           `toml:"default_quality"`
+	Enabled        bool `toml:"enabled"`
+	DefaultQuality int  `toml:"default_quality"`
 	// Folders maps img/<subfolder> -> quality (e.g. pictures = 75).
-	Folders      map[string]int `toml:"folders"`
+	Folders map[string]int `toml:"folders"`
 	// Effort is the encoder speed: 0 slowest/best compression, 10 fastest.
 	Effort int `toml:"effort"`
 }
 
 // Prune controls unused-asset removal.
 type Prune struct {
-	Enabled bool     `toml:"enabled"`
+	Enabled bool `toml:"enabled"`
 	// Keep is a list of glob paths (relative to the game root) always kept.
 	Keep []string `toml:"keep"`
 	// KeepSystemImg keeps all of img/system (engine hardcodes several of
@@ -88,6 +97,7 @@ func Default() Config {
 			KeepSystemImg: true,
 		},
 		ErrorLog: ErrorLog{Enabled: true},
+		Patches:  Patches{Enabled: []string{}},
 		Package: Package{
 			Compression: "max",
 			Formats:     []string{"portable"},
