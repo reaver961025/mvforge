@@ -18,6 +18,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
 )
 
@@ -59,10 +60,10 @@ type analyzeOut struct {
 }
 
 type buildIn struct {
-	Project  string   `json:"project" jsonschema:"ruta raíz del proyecto MV"`
-	Platform string   `json:"platform,omitempty" jsonschema:"linux o windows (default linux)"`
-	Formats  []string `json:"formats,omitempty" jsonschema:"portable,web,sfx,deb,appimage,all (web=zip HTML5 para hosts estáticos/itch.io)"`
-	Out      string   `json:"out,omitempty" jsonschema:"directorio de salida (default dist-cli)"`
+	Project  string         `json:"project" jsonschema:"ruta raíz del proyecto MV"`
+	Platform string         `json:"platform,omitempty" jsonschema:"linux o windows (default linux)"`
+	Formats  []string       `json:"formats,omitempty" jsonschema:"portable,web,sfx,deb,appimage,all (web=zip HTML5 para hosts estáticos/itch.io)"`
+	Out      string         `json:"out,omitempty" jsonschema:"directorio de salida (default dist-cli)"`
 	Quality  map[string]int `json:"quality,omitempty" jsonschema:"calidad AVIF por subcarpeta de img (0-100), ej. pictures=75"`
 }
 
@@ -75,9 +76,58 @@ type buildOut struct {
 }
 
 type artifactOut struct {
-	Kind string `json:"kind"`
-	Path string `json:"path"`
+	Kind string  `json:"kind"`
+	Path string  `json:"path"`
 	MB   float64 `json:"mb"`
+}
+
+type cryptIn struct {
+	Project      string `json:"project" jsonschema:"ruta raíz del proyecto MV"`
+	Key          string `json:"key,omitempty" jsonschema:"clave hex de 32 caracteres; por defecto se lee de data/System.json"`
+	RemoveSource bool   `json:"remove_source,omitempty" jsonschema:"borra el original tras convertirlo con éxito"`
+	UpdateSystem *bool  `json:"update_system,omitempty" jsonschema:"ajusta hasEncryptedImages/hasEncryptedAudio en System.json (default true)"`
+}
+
+type cryptOut struct {
+	Mode     string   `json:"mode"`
+	Summary  string   `json:"summary"`
+	Failures []string `json:"failures,omitempty"`
+}
+
+// addCryptTool registra mvforge_decrypt_assets / mvforge_encrypt_assets,
+// la misma pasada que el CLI pero expuesta a agentes IA.
+func addCryptTool(s *mcp.Server, name, desc string, mode rpgmvcrypt.Mode) {
+	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc},
+		func(ctx context.Context, req *mcp.CallToolRequest, in cryptIn) (*mcp.CallToolResult, cryptOut, error) {
+			if in.Project == "" {
+				return nil, cryptOut{}, fmt.Errorf("falta 'project'")
+			}
+			proj, err := mvproject.Detect(in.Project)
+			if err != nil {
+				return nil, cryptOut{}, err
+			}
+			var k rpgmvcrypt.Key
+			if strings.TrimSpace(in.Key) != "" {
+				k, err = rpgmvcrypt.ParseKey(in.Key)
+			} else {
+				k, err = rpgmvcrypt.LoadKey(proj.Root)
+			}
+			if err != nil {
+				return nil, cryptOut{}, err
+			}
+			update := true
+			if in.UpdateSystem != nil {
+				update = *in.UpdateSystem
+			}
+			st, err := rpgmvcrypt.Run(ctx, rpgmvcrypt.Options{
+				Root: proj.Root, Mode: mode, Key: k,
+				RemoveSource: in.RemoveSource, UpdateSystem: update,
+			})
+			if err != nil {
+				return nil, cryptOut{}, err
+			}
+			return nil, cryptOut{Mode: string(mode), Summary: st.Summary(), Failures: st.Failures}, nil
+		})
 }
 
 // NewServer builds the mcp.Server with all tools and skills.
@@ -85,6 +135,12 @@ func NewServer() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "mvforge", Version: Version}, nil)
 
 	addCommonTools(s)
+	addCryptTool(s, "mvforge_decrypt_assets",
+		"Descifra los assets RPG Maker MV del proyecto (rpgmvp/rpgmvo/rpgmvm → png/ogg/m4a) con la clave de data/System.json: deja los assets en claro, listos para la conversión AVIF, y ajusta las banderas hasEncrypted* de System.json para que el motor cargue archivos planos.",
+		rpgmvcrypt.DecryptMode)
+	addCryptTool(s, "mvforge_encrypt_assets",
+		"Cifra los assets planos del proyecto (png/ogg/m4a → rpgmvp/rpgmvo/rpgmvm) al formato RPG Maker MV con la clave de data/System.json y activa las banderas hasEncrypted*.",
+		rpgmvcrypt.EncryptMode)
 	addSkills(s)
 	return s
 }

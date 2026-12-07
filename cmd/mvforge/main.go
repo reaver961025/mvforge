@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/packager"
 	"github.com/reaver961025/mvforge/pkg/patches"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
@@ -44,6 +46,13 @@ Uso:
   mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
   mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
   mvforge audio    -project DIR     solo convierte audio WAV/M4A a OGG Opus (staging)
+  mvforge decrypt  -project DIR [-key HEX] [-remove] [-update-system false]
+                   descifra los assets RPG Maker MV: rpgmvp/rpgmvo/rpgmvm →
+                   png/ogg/m4a con la clave de data/System.json; deja los
+                   assets en claro y baja hasEncryptedImages/hasEncryptedAudio
+  mvforge encrypt  -project DIR [-key HEX] [-remove] [-update-system false]
+                   cifra los assets planos (png/ogg/m4a) al formato RPG Maker
+                   MV: rpgmvp/rpgmvo/rpgmvm
   mvforge loc      extract -project DIR [-out FILE]
                    vuelca todo el texto traducible (diálogos, nombres, términos del
                    sistema) a un CSV con IDs estables; re-ejecutar conserva traducciones
@@ -91,6 +100,10 @@ func main() {
 		cmdConvert(args)
 	case "audio":
 		cmdAudio(args)
+	case "decrypt":
+		cmdCrypt(rpgmvcrypt.DecryptMode, args)
+	case "encrypt":
+		cmdCrypt(rpgmvcrypt.EncryptMode, args)
 	case "loc":
 		cmdLoc(args)
 	case "patches":
@@ -532,6 +545,52 @@ func cmdAudio(args []string) {
 		return
 	}
 	printf("candidatos: %d WAV (%.1f MB) → .ogg Opus 96k", conv, float64(orig)/1048576)
+}
+
+// cmdCrypt ejecuta mvforge decrypt / mvforge encrypt sobre el proyecto:
+// convierte en sitio img/ y audio/ al formato RPGMV o al plano, con la clave
+// de data/System.json (o -key) y las banderas hasEncrypted* al día.
+func cmdCrypt(mode rpgmvcrypt.Mode, args []string) {
+	fs := flag.NewFlagSet(string(mode), flag.ExitOnError)
+	project := fs.String("project", "", "ruta raíz del proyecto MV (index.html, js/, data/, img/)")
+	keyHex := fs.String("key", "", "clave hex de 32 caracteres; por defecto se lee de data/System.json")
+	remove := fs.Bool("remove", false, "borra el archivo original tras convertirlo con éxito")
+	updateSystem := fs.Bool("update-system", true, "ajusta hasEncryptedImages/hasEncryptedAudio en System.json")
+	fs.Parse(args)
+
+	if *project == "" {
+		fatal("falta -project (carpeta raíz del juego RPG Maker MV)")
+	}
+	proj, err := mvproject.Detect(*project)
+	if err != nil {
+		fatal("%v", err)
+	}
+	printf("proyecto: %s — %q", proj.Root, proj.Title)
+
+	var k rpgmvcrypt.Key
+	if strings.TrimSpace(*keyHex) != "" {
+		k, err = rpgmvcrypt.ParseKey(*keyHex)
+	} else {
+		k, err = rpgmvcrypt.LoadKey(proj.Root)
+		if err == nil {
+			printf("clave: leída de data/System.json (%s…)", hex.EncodeToString(k[:8]))
+		}
+	}
+	if err != nil {
+		fatal("%s: %v", mode, err)
+	}
+
+	st, err := rpgmvcrypt.Run(context.Background(), rpgmvcrypt.Options{
+		Root: proj.Root, Mode: mode, Key: k,
+		RemoveSource: *remove, UpdateSystem: *updateSystem,
+	})
+	if err != nil {
+		fatal("%s: %v", mode, err)
+	}
+	printf("%s: %s", mode, st.Summary())
+	for _, f := range st.Failures {
+		printf("  fallo: %s", f)
+	}
 }
 
 func cmdPrune(args []string) {

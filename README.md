@@ -170,6 +170,26 @@ Solo se mueven `js/rpg_*.js` y `js/libs/*.js`; la detección es genérica
 (pixi 4 stock, rebuilds 5.x, migraciones v8) y compatible con los parches
 de mvforge (resolution/preload no anulan funciones del motor).
 
+## Cifrado RPG Maker MV (rpgmvp/rpgmvo/rpgmvm)
+
+```bash
+mvforge decrypt -project /ruta/al/juego -remove   # rpgmvp/rpgmvo/rpgmvm → png/ogg/m4a
+mvforge encrypt -project /ruta/al/juego -remove   # png/ogg/m4a → rpgmvp/rpgmvo/rpgmvm
+mvforge decrypt -project … -key d41d8cd9…        # clave manual (si no, data/System.json)
+```
+
+Implementa el algoritmo exacto de `Decrypter.decryptArrayBuffer` (MV 1.6.x):
+cabecera RPGMV de 16 bytes y los primeros 16 bytes del cuerpo XOR la clave de
+`encryptionKey` (System.json); el resto va en claro. La clave se lee del
+propio proyecto, valida la magia PNG/OGG/M4A antes de tocar nada, y
+`-update-system` (default on) deja `hasEncryptedImages/hasEncryptedAudio`
+coherentes para que el motor cargue los archivos resultantes. Los mismos
+pasos están disponibles vía MCP como `mvforge_decrypt_assets` y
+`mvforge_encrypt_assets`. Un flujo típico para un juego cifrado: `decrypt`
+→ `build` (AVIF + poda + 7z) — el descifrado deja los assets listos para la
+conversión y las referencias del motor se reescriben igual que en un juego
+sin cifrar.
+
 ## Parches de motor opcionales
 
 ```bash
