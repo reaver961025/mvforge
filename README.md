@@ -6,6 +6,21 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.7.0: **detección y actualización del core del motor** — si el
+proyecto usa un core modernizado (RPG-MV-Ace con Pixi v8/WebGPU, rebuilds de
+pixi 5.3, …) o quieres subirlo, mvforge ya lo maneja:
+- **`mvforge core check`** (y el doctor/GUI): lee las versiones que el core
+  declara (`Utils.RPGMAKER_VERSION` y la versión embebida en pixi.js) y marca
+  `core actualizado` cuando pixi es ≥ 5.
+- **`mvforge core upgrade`**: trasplanta el core actualizado a una **copia**
+  del proyecto; reescribe la lista de scripts del `index.html` (retira los
+  viejos, inserta los nuevos) y solo toca scripts de motor — `plugins.js` y
+  `main.js` se conservan. El trasplante es atómico (si falta un archivo de la
+  fuente, no se toca nada) e idempotente.
+- **build**: `[core] upgrade_dir = "ruta/al/core"` (o el campo de la GUI)
+  aplica el trasplante sobre la copia staging antes del resto de pasos; el
+  resumen TUI/GUI lo muestra (`core 4.5.6 → pixi 8.0.4 (N archivos)`).
+
 Novedades v0.6.0: la GUI y la TUI alcanzan la paridad con el CLI.
 - **GUI**: sección «Parches de motor» (resolution / preload / errlog) en la
   configuración del build y sección «Localización» que simula (dry-run) o
@@ -73,6 +88,18 @@ mvforge loc apply -project /ruta/al/juego -loc loc/es.csv   # → /ruta/al/juego
 mvforge build -project /ruta/al/juego -formats web,portable -variants es,en
 #    → Juego-portable.7z, Juego-web.zip (base) + Juego-es-*, Juego-en-*
 ```
+
+## Core del motor actualizado
+
+```bash
+mvforge core check -project /ruta/al/juego
+mvforge core upgrade -project /ruta/al/juego -from /ruta/a/RPG-MV-Ace   # copia <proyecto>-core
+mvforge build -project …   # con [core] upgrade_dir = "/ruta/a/RPG-MV-Ace" en mvforge.toml
+```
+
+Solo se mueven `js/rpg_*.js` y `js/libs/*.js`; la detección es genérica
+(pixi 4 stock, rebuilds 5.x, migraciones v8) y compatible con los parches
+de mvforge (resolution/preload no anulan funciones del motor).
 
 ## Parches de motor opcionales
 

@@ -107,9 +107,9 @@ func TestHandleLocDryRunAndApply(t *testing.T) {
 func TestCfgFromPatchesAndErrLog(t *testing.T) {
 	tr := true
 	fa := false
-	in := guiapi.BuildIn{Patches: []string{"resolution", "preload"}, ErrLog: &fa}
+	in := guiapi.BuildIn{Patches: []string{"resolution", "preload"}, ErrLog: &fa, CoreDir: "/ruta/ace"}
 	cfg := guiapi.CfgFrom(in)
-	if len(cfg.Patches.Enabled) != 2 || cfg.ErrorLog.Enabled {
+	if len(cfg.Patches.Enabled) != 2 || cfg.ErrorLog.Enabled || cfg.Core.UpgradeDir != "/ruta/ace" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 	cfg = guiapi.CfgFrom(guiapi.BuildIn{ErrLog: &tr})
@@ -117,7 +117,29 @@ func TestCfgFromPatchesAndErrLog(t *testing.T) {
 		t.Errorf("default cfg = %+v", cfg)
 	}
 	cfg = guiapi.CfgFrom(guiapi.BuildIn{})
-	if !cfg.ErrorLog.Enabled {
-		t.Errorf("sin campo errlog debe quedarse en el default true")
+	if !cfg.ErrorLog.Enabled || cfg.Core.UpgradeDir != "" {
+		t.Errorf("sin campos opcionales debe quedarse en los defaults (errlog=true, core vacío)")
+	}
+}
+
+func TestHandleCheckCore(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	srv := guiapi.New()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	code, out := postJSON(t, ts, "/api/check", map[string]any{"path": m.Root})
+	if code != 200 {
+		t.Fatalf("check: HTTP %d", code)
+	}
+	core, ok := out["core"].(map[string]any)
+	if !ok {
+		t.Fatalf("check sin core: %v", out)
+	}
+	files, _ := core["core_files"].([]any)
+	if len(files) != 2 {
+		t.Errorf("core_files = %v", core["core_files"])
+	}
+	if core["updated"].(bool) {
+		t.Errorf("el fixture no es un core actualizado")
 	}
 }

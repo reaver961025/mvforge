@@ -231,6 +231,9 @@ func (m *model) View() string {
 			if len(r.Patches) > 0 {
 				b.WriteString("parches: " + strings.Join(r.Patches, ", ") + "\n")
 			}
+			if r.Core != nil {
+				b.WriteString("core: " + r.Core.Text + "\n")
+			}
 			if r.Webview != nil {
 				b.WriteString("webview: " + r.Webview.Summary() + "\n")
 			}

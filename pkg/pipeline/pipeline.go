@@ -22,6 +22,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
@@ -66,19 +67,20 @@ type Options struct {
 
 // Result summarizes the whole run.
 type Result struct {
-	Project    *mvproject.Project   `json:"project"`
-	Webview    *webviewcheck.Result `json:"webview"`
-	Avif       *AvifSummary         `json:"avif"`
-	Audio      *AudioSummary        `json:"audio"`
-	Rewrite    *refrewrite.Stats    `json:"rewrite"`
-	Prune      *assetaudit.Report   `json:"prune"`
-	ErrLog     bool                 `json:"errlog"`
-	Patches    []string             `json:"patches"`
-	Loc        *loc.ApplyReport     `json:"loc,omitempty"`
-	StagingDir string               `json:"staging_dir"`
-	StagedGame string               `json:"staged_game"`
-	Runtime    *taurinrt.Runtime    `json:"-"`
-	Artifacts  []Artifact           `json:"artifacts"`
+	Project    *mvproject.Project       `json:"project"`
+	Webview    *webviewcheck.Result     `json:"webview"`
+	Avif       *AvifSummary             `json:"avif"`
+	Audio      *AudioSummary            `json:"audio"`
+	Rewrite    *refrewrite.Stats        `json:"rewrite"`
+	Prune      *assetaudit.Report       `json:"prune"`
+	ErrLog     bool                     `json:"errlog"`
+	Patches    []string                 `json:"patches"`
+	Core       *corecheck.UpgradeReport `json:"core,omitempty"`
+	Loc        *loc.ApplyReport         `json:"loc,omitempty"`
+	StagingDir string                   `json:"staging_dir"`
+	StagedGame string                   `json:"staged_game"`
+	Runtime    *taurinrt.Runtime        `json:"-"`
+	Artifacts  []Artifact               `json:"artifacts"`
 }
 
 // AudioSummary aggregates WAV→Opus conversion results.
@@ -172,6 +174,22 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		for _, id := range lrep.Missing {
 			o.emitWarn("loc: destino no encontrado (el evento cambió): " + id)
 		}
+	}
+
+	// 3c) core upgrade: transplant an updated engine core (RPG-MV-Ace,
+	// pixi 5/8 rebuilds) into staging before anything touches the copy.
+	if o.Cfg.Core.UpgradeDir != "" {
+		dir := o.Cfg.Core.UpgradeDir
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(proj.Root, dir)
+		}
+		o.emit("core", "trasplantando el core actualizado desde "+dir+"…", 0.1)
+		rep, err := corecheck.Upgrade(corecheck.UpgradeOptions{Source: dir, Target: staging})
+		if err != nil {
+			return nil, fmt.Errorf("core: %w", err)
+		}
+		res.Core = rep
+		o.emit("core", "core: "+rep.Text, 0.105)
 	}
 
 	// 4) AVIF conversion

@@ -8,6 +8,7 @@
   let qualities = $state([{ folder: 'pictures', quality: 75 }]);
   let patches = $state({ resolution: false, preload: false });
   let errlog = $state(true);
+  let coreDir = $state('');
 
   let locCsv = $state('');
   let locOut = $state('');
@@ -103,6 +104,7 @@
         quality,
         patches: selectedPatches(),
         errlog,
+        core_dir: coreDir || undefined,
       });
       listenEvents();
     } catch (e) {
@@ -180,6 +182,9 @@
           <span class="chip">{analysis.project.width}×{analysis.project.height}</span>
           <span class="chip">🖼 {analysis.images} img · {analysis.image_mb.toFixed(1)} MB</span>
           <span class="chip">🔊 {analysis.audio} audio</span>
+          {#if analysis.core}
+            <span class="chip {analysis.core.updated ? 'warn' : ''}">🧩 core: {analysis.core.rpgmaker_version || 'MV ?'} · pixi {analysis.core.pixi_version || '?'}</span>
+          {/if}
           {#if analysis.prune}
             <span class="chip warn">🗑 {analysis.prune.candidates.length} sin usar · {(analysis.prune.freed_bytes / 1048576).toFixed(0)} MB liberables</span>
           {/if}
@@ -234,6 +239,13 @@
         <label class="check"><input type="checkbox" bind:checked={errlog} /> errlog · registro de errores</label>
       </div>
       <p class="hint"><code>mvforge patches list</code> para el registro completo.</p>
+
+      <label>Core de motor actualizado (opcional)</label>
+      <input type="text" bind:value={coreDir} placeholder="ruta a RPG-MV-Ace o a un rebuild pixi 5/8 (vacío = sin cambio)" />
+      <p class="hint">
+        Trasplanta el core sobre la copia staging y ajusta los scripts del index.html
+        (plugins.js y main.js se conservan). <code>mvforge core check</code> para inspeccionar.
+      </p>
     </div>
   </section>
 
@@ -278,6 +290,9 @@
         {/if}
         {#if result.patches?.length}
           <p>🧩 Parches: {result.patches.join(' · ')}</p>
+        {/if}
+        {#if result.core}
+          <p>🧩 Core: {result.core.text}</p>
         {/if}
         <p>📋 error.log plugin: {result.errlog ? 'inyectado ✓' : 'no'}</p>
         <table>

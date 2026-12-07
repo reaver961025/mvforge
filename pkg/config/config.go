@@ -18,8 +18,17 @@ type Config struct {
 	Prune    Prune    `toml:"prune"`
 	ErrorLog ErrorLog `toml:"error_log"`
 	Patches  Patches  `toml:"patches"`
+	Core     Core     `toml:"core"`
 	Package  Package  `toml:"package"`
 	Runtime  Runtime  `toml:"runtime"`
+}
+
+// Core upgrades the engine core of the staged copy.
+type Core struct {
+	// UpgradeDir points at the updated core to transplant (RPG-MV-Ace,
+	// pixi 5/8 rebuilds, …): a full MV project or a bare folder with js/.
+	// Empty disables the step. See pkg/corecheck.
+	UpgradeDir string `toml:"upgrade_dir"`
 }
 
 // Patches selects optional engine patches (see pkg/patches).

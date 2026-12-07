@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
@@ -85,9 +86,10 @@ func (s *Server) Handler() http.Handler {
 			Images  int                `json:"images"`
 			ImageMB float64            `json:"image_mb"`
 			Audio   int                `json:"audio"`
+			Core    *corecheck.Info    `json:"core"`
 			Prune   *assetaudit.Report `json:"prune"`
 		}
-		out := checkOut{Project: proj}
+		out := checkOut{Project: proj, Core: corecheck.Detect(proj.Root)}
 		for _, f := range proj.Images() {
 			if fi, err := statOf(f); err == nil {
 				out.ImageMB += float64(fi) / 1048576
@@ -123,6 +125,7 @@ type BuildIn struct {
 	Quality  map[string]int `json:"quality"`
 	Patches  []string       `json:"patches"`
 	ErrLog   *bool          `json:"errlog"`
+	CoreDir  string         `json:"core_dir"`
 }
 
 // CfgFrom maps the API input onto the pipeline configuration.
@@ -135,6 +138,7 @@ func CfgFrom(in BuildIn) config.Config {
 		cfg.ErrorLog.Enabled = *in.ErrLog
 	}
 	cfg.Patches.Enabled = in.Patches
+	cfg.Core.UpgradeDir = in.CoreDir
 	return cfg
 }
 

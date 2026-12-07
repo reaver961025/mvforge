@@ -18,6 +18,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/doctor"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
@@ -28,7 +29,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 
@@ -49,6 +50,10 @@ Uso:
   mvforge loc      apply -project DIR -loc FILE [-out DIR]
                    inyecta las traducciones del catálogo en una copia del proyecto
   mvforge patches  list              parches de motor opcionales disponibles (registro)
+  mvforge core     check -project DIR
+                   versiones declaradas por el core (RPGMAKER_VERSION, pixi)
+  mvforge core     upgrade -project DIR -from CORE [-out DIR]
+                   trasplanta un core actualizado (RPG-MV-Ace, pixi 5/8) a una copia
   mvforge install  -project DIR     instala el juego directamente en este equipo
   mvforge mcp                       servidor MCP para agentes IA (stdio)
   mvforge mcp-http [-addr :3333]    servidor MCP sobre HTTP streamable
@@ -90,6 +95,8 @@ func main() {
 		cmdLoc(args)
 	case "patches":
 		cmdPatches(args)
+	case "core":
+		cmdCore(args)
 	case "install":
 		cmdInstall(args)
 	case "version":
@@ -285,6 +292,63 @@ func cmdPatches(args []string) {
 	}
 }
 
+func cmdCore(args []string) {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("core "+sub, flag.ExitOnError)
+	var project, from, out string
+	fs.StringVar(&project, "project", "", "ruta del proyecto MV")
+	fs.StringVar(&from, "from", "", "core actualizado: proyecto MV o carpeta con js/ (upgrade)")
+	fs.StringVar(&out, "out", "", "salida (upgrade: directorio, default <project>-core)")
+	fs.Parse(args)
+
+	switch sub {
+	case "check", "":
+		if project == "" {
+			fatal("core check: falta -project")
+		}
+		info := corecheck.Detect(project)
+		printf("core: %s", info.Summary())
+		if len(info.CoreFiles) > 0 {
+			printf("  archivos: %s", strings.Join(info.CoreFiles, ", "))
+		}
+		if info.Updated {
+			printf("  el core no es el stock de MV (pixi >= 5): los plugins heredados pueden comportarse distinto")
+		}
+	case "upgrade":
+		if project == "" {
+			fatal("core upgrade: falta -project")
+		}
+		if from == "" {
+			fatal("core upgrade: falta -from (core actualizado)")
+		}
+		if out == "" {
+			out = project + "-core"
+		}
+		printf("copiando el proyecto a %s…", out)
+		if err := os.RemoveAll(out); err != nil {
+			fatal("core upgrade: %v", err)
+		}
+		if err := loc.CopyTree(project, out); err != nil {
+			fatal("core upgrade: %v", err)
+		}
+		rep, err := corecheck.Upgrade(corecheck.UpgradeOptions{Source: from, Target: out})
+		if err != nil {
+			fatal("core upgrade: %v", err)
+		}
+		printf("core: %s", rep.Text)
+		for _, s := range rep.Removed {
+			printf("[aviso] script retirado del index: %s", s)
+		}
+		printf("proyecto con core actualizado: %s (los originales quedan intactos)", out)
+	default:
+		fatal("core: subcomando desconocido %q (usa 'core check' o 'core upgrade')", sub)
+	}
+}
+
 func cmdLoc(args []string) {
 	sub := ""
 	if len(args) > 0 {
@@ -386,6 +450,7 @@ func cmdDoctor(args []string) {
 	if rep.Engine.MixerPlugin {
 		printf("  plugin RPG Mixer de RPG-MV-Ace instalado (audio multiformato en runtime)")
 	}
+	printf("core: %s", corecheck.Detect(proj.Root).Summary())
 
 	// plugins
 	if len(rep.Plugins) > 0 {
