@@ -6,6 +6,22 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.10.0: **cifrado RPG Maker MV — decrypt/encrypt de assets rpgmvp/rpgmvo/rpgmvm**.
+- `mvforge decrypt -project DIR` y `mvforge encrypt -project DIR` convierten
+  en sitio los assets del formato MV (rpgmvp/rpgmvo/rpgmvm) a planos
+  (png/ogg/m4a) y al revés, con la clave `encryptionKey` de `data/System.json`
+  (o `-key`): el algoritmo exacto de `Decrypter.decryptArrayBuffer` (MV 1.6.x)
+  — cabecera RPGMV de 16 bytes y XOR de los primeros 16 bytes del cuerpo.
+- Validación de magia PNG/OGG/M4A antes de escribir (no encripta basura y
+  detecta una clave incorrecta al descifrar), `-remove` para borrar los
+  originales y `-update-system` para dejar `hasEncryptedImages` /
+  `hasEncryptedAudio` coherentes con el resultado.
+- Las mismas operaciones expuestas al MCP: `mvforge_decrypt_assets` y
+  `mvforge_encrypt_assets` — un agente IA puede descifrar un juego cifrado y
+  encadenar el build AVIF sin salir del protocolo.
+- Verificado contra un juego MV real: 1250/1250 assets descifrados (832
+  rpgmvp + 418 rpgmvo, magia correcta al 100%) y round-trip byte a byte.
+
 Novedades v0.9.0: **CEF vendorizado — Chromium embebido sin compilar nada**.
 - La distribución binaria oficial de CEF (canal stable) va vendorizada en
   `third_party/cef/packages` para Linux y Windows: **CEF 158.0.7 con
