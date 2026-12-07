@@ -6,6 +6,17 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.6.0: la GUI y la TUI alcanzan la paridad con el CLI.
+- **GUI**: sección «Parches de motor» (resolution / preload / errlog) en la
+  configuración del build y sección «Localización» que simula (dry-run) o
+  aplica un catálogo CSV sobre una copia del proyecto vía `POST /api/loc`;
+  el resumen muestra los parches aplicados (`id:versión`).
+- **TUI**: el resumen final lista los parches aplicados.
+- **Windows con audio**: el release de Windows vendoriza el `opusenc.exe`
+  oficial (opus-tools 0.2 + libopus 1.3, BSD), así que quienes ejecutan
+  mvforge en Windows también convierten WAV→Opus. El paquete Linux deja de
+  arrastrar los `.exe`.
+
 Novedades v0.5.0: **registro de parches de motor opcionales** (propuesta E del
 roadmap) — la inyección del logger de errores se generaliza en un registro de
 parches versionados y **opt-in** (`mvforge patches list`). Se estrenan dos:

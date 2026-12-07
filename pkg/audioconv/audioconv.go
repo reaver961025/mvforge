@@ -5,10 +5,11 @@
 //
 // Encoder discovery: the vendored third_party/audioconv binary takes
 // precedence (the repo ships a statically linked opusenc — opus-tools 0.2 +
-// libopus 1.5.2, BSD licenses, no glibc dependency); the system PATH
-// (opusenc, then ffmpeg with libopus) is the fallback. When no encoder is
-// available the step is skipped with a warning — the pipeline never fails
-// because of it.
+// libopus 1.5.2, BSD licenses, no glibc dependency — plus the official
+// opus-tools 0.2 win32 build for Windows users, libopus 1.3, BSD); the
+// system PATH (opusenc, then ffmpeg with libopus) is the fallback. When no
+// encoder is available the step is skipped with a warning — the pipeline
+// never fails because of it.
 package audioconv
 
 import (
@@ -46,8 +47,14 @@ type Result struct {
 // then the system PATH. opusenc is preferred (single-purpose, static-friendly);
 // ffmpeg needs libopus support, which the command verifies by usage.
 func Find() (*Encoder, error) {
+	return FindFor(runtime.GOOS)
+}
+
+// FindFor is Find parameterized by the host OS so both binary name variants
+// (opusenc / opusenc.exe) are testable from any platform.
+func FindFor(goos string) (*Encoder, error) {
 	name := "opusenc"
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		name = "opusenc.exe"
 	}
 	var roots []string

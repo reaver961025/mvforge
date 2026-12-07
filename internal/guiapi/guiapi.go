@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -98,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, out)
 	})
 	mux.HandleFunc("POST /api/build", s.handleBuild)
+	mux.HandleFunc("POST /api/loc", s.handleLoc)
 	mux.HandleFunc("GET /api/job", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -111,16 +115,31 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-type buildIn struct {
+type BuildIn struct {
 	Project  string         `json:"project"`
 	Platform string         `json:"platform"`
 	Formats  []string       `json:"formats"`
 	Out      string         `json:"out"`
 	Quality  map[string]int `json:"quality"`
+	Patches  []string       `json:"patches"`
+	ErrLog   *bool          `json:"errlog"`
+}
+
+// CfgFrom maps the API input onto the pipeline configuration.
+func CfgFrom(in BuildIn) config.Config {
+	cfg := config.Default()
+	if len(in.Quality) > 0 {
+		cfg.Avif.Folders = in.Quality
+	}
+	if in.ErrLog != nil {
+		cfg.ErrorLog.Enabled = *in.ErrLog
+	}
+	cfg.Patches.Enabled = in.Patches
+	return cfg
 }
 
 func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
-	var in buildIn
+	var in BuildIn
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Project == "" {
 		httpError(w, http.StatusBadRequest, "falta 'project'")
 		return
@@ -135,10 +154,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	s.job = job
 	s.mu.Unlock()
 	go func() {
-		cfg := config.Default()
-		if len(in.Quality) > 0 {
-			cfg.Avif.Folders = in.Quality
-		}
+		cfg := CfgFrom(in)
 		platform := in.Platform
 		if platform == "" {
 			platform = "linux"
@@ -174,6 +190,66 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 	writeJSON(w, map[string]string{"id": job.ID})
+}
+
+// handleLoc applies a translation catalog to a copy of the project (mirrors
+// `mvforge loc apply`): copies the tree to out (default <project>-loc) unless
+// dry_run, then rewrites data/*.json and returns the per-row report.
+func (s *Server) handleLoc(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Project string `json:"project"`
+		CSV     string `json:"csv"`
+		Out     string `json:"out"`
+		DryRun  bool   `json:"dry_run"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Project == "" || in.CSV == "" {
+		httpError(w, http.StatusBadRequest, "falta 'project' o 'csv'")
+		return
+	}
+	if _, err := mvproject.Detect(in.Project); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := os.Stat(in.CSV); err != nil {
+		httpError(w, http.StatusBadRequest, "catálogo no encontrado: "+in.CSV)
+		return
+	}
+	target := in.Project
+	if !in.DryRun {
+		if in.Out == "" {
+			in.Out = in.Project + "-loc"
+		}
+		if abs, err := filepath.Abs(in.Out); err == nil {
+			if absP, errP := filepath.Abs(in.Project); errP == nil && abs == absP {
+				httpError(w, http.StatusBadRequest, "la salida no puede ser el proyecto original (se reescribiría)")
+				return
+			}
+		}
+		if err := os.RemoveAll(in.Out); err != nil {
+			httpError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := loc.CopyTree(in.Project, in.Out); err != nil {
+			httpError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		target = in.Out
+	}
+	rep, err := loc.Apply(loc.ApplyOptions{ProjectDir: target, CSVPath: in.CSV, DryRun: in.DryRun})
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := map[string]any{
+		"summary": rep.Summary(),
+		"total":   rep.Total,
+		"applied": rep.Applied,
+		"pending": rep.Pending,
+		"stale":   rep.Stale,
+		"missing": rep.Missing,
+		"target":  target,
+	}
+	writeJSON(w, out)
 }
 
 // handleEvents streams progress events over SSE.

@@ -28,10 +28,10 @@ const (
 )
 
 type model struct {
-	step     step
-	pathIn   textinput.Model
-	proj     *mvproject.Project
-	projErr  string
+	step    step
+	pathIn  textinput.Model
+	proj    *mvproject.Project
+	projErr string
 
 	platform int // 0 linux, 1 windows
 	formats  map[string]bool
@@ -227,6 +227,9 @@ func (m *model) View() string {
 			if r.Rewrite != nil {
 				b.WriteString(fmt.Sprintf("refs: %d archivos reescritos, %d literales\n",
 					r.Rewrite.FilesChanged, r.Rewrite.Replacements))
+			}
+			if len(r.Patches) > 0 {
+				b.WriteString("parches: " + strings.Join(r.Patches, ", ") + "\n")
 			}
 			if r.Webview != nil {
 				b.WriteString("webview: " + r.Webview.Summary() + "\n")

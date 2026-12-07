@@ -6,6 +6,15 @@
   let formats = $state({ portable: true, web: false, sfx: false, deb: false, appimage: false });
   let outDir = $state('dist-cli');
   let qualities = $state([{ folder: 'pictures', quality: 75 }]);
+  let patches = $state({ resolution: false, preload: false });
+  let errlog = $state(true);
+
+  let locCsv = $state('');
+  let locOut = $state('');
+  let locDry = $state(true);
+  let locBusy = $state(false);
+  let locReport = $state(null);
+  let locError = $state('');
 
   let webview = $state(null);
   let analysis = $state(null);
@@ -53,6 +62,28 @@
     return Object.entries(formats).filter(([, v]) => v).map(([k]) => k);
   }
 
+  function selectedPatches() {
+    return Object.entries(patches).filter(([, v]) => v).map(([k]) => k);
+  }
+
+  async function applyLoc() {
+    if (locBusy) return;
+    locBusy = true;
+    locReport = null;
+    locError = '';
+    try {
+      locReport = await j('POST', '/api/loc', {
+        project,
+        csv: locCsv,
+        out: locOut || undefined,
+        dry_run: locDry,
+      });
+    } catch (e) {
+      locError = e.message;
+    }
+    locBusy = false;
+  }
+
   async function build() {
     if (running) return;
     running = true;
@@ -70,6 +101,8 @@
         formats: selectedFormats(),
         out: outDir,
         quality,
+        patches: selectedPatches(),
+        errlog,
       });
       listenEvents();
     } catch (e) {
@@ -121,7 +154,7 @@
 <main>
   <header>
     <h1>mvforge <span class="tag">GUI</span></h1>
-    <p class="sub">Releases mejorados de RPG Maker MV · AVIF · poda · taurin · error log</p>
+    <p class="sub">Releases mejorados de RPG Maker MV · AVIF · poda · taurin · parches · loc</p>
     {#if webview}
       <span class="badge {webview.found ? (webview.obsolete ? 'warn' : 'ok') : 'bad'}">
         {webview.found
@@ -193,6 +226,14 @@
         {/each}
         <p class="hint">Sin entrada: calidad por defecto 100 (casi sin pérdida).</p>
       </div>
+
+      <label>Parches de motor (opt-in, se aplican sobre la copia staging)</label>
+      <div class="row">
+        <label class="check"><input type="checkbox" bind:checked={patches.resolution} /> resolution · escalado dinámico</label>
+        <label class="check"><input type="checkbox" bind:checked={patches.preload} /> preload · precarga agresiva</label>
+        <label class="check"><input type="checkbox" bind:checked={errlog} /> errlog · registro de errores</label>
+      </div>
+      <p class="hint"><code>mvforge patches list</code> para el registro completo.</p>
     </div>
   </section>
 
@@ -235,6 +276,9 @@
         {#if result.rewrite}
           <p>🔗 Refs: {result.rewrite.files_changed} archivos reescritos · {result.rewrite.replacements} literales</p>
         {/if}
+        {#if result.patches?.length}
+          <p>🧩 Parches: {result.patches.join(' · ')}</p>
+        {/if}
         <p>📋 error.log plugin: {result.errlog ? 'inyectado ✓' : 'no'}</p>
         <table>
           <thead><tr><th>Artefacto</th><th>Ruta</th><th>Tamaño</th></tr></thead>
@@ -248,6 +292,47 @@
             {/each}
           </tbody>
         </table>
+      </div>
+    {/if}
+  </section>
+
+  <section class="card">
+    <h2>3 · Localización</h2>
+    <p class="hint">
+      Aplica un catálogo CSV (columnas id,original,translation,ref) sobre una copia del
+      proyecto; los originales quedan intactos. Con «simular» solo informa, sin escribir.
+    </p>
+    <div class="grid">
+      <label>Catálogo CSV</label>
+      <input type="text" bind:value={locCsv} placeholder="/ruta/al/mvforge-textos.csv" />
+
+      <label>Directorio de salida (vacío = &lt;proyecto&gt;-loc)</label>
+      <input type="text" bind:value={locOut} placeholder="deja vacío para usar el predeterminado" />
+
+      <label class="check row">
+        <input type="checkbox" bind:checked={locDry} /> simular (dry-run, no escribe nada)
+      </label>
+    </div>
+    <div class="row" style="margin-top: 10px">
+      <button class="primary" onclick={applyLoc} disabled={locBusy || !locCsv}>
+        {locBusy ? 'Aplicando…' : locDry ? 'Simular traducción' : '⚒ Aplicar traducción'}
+      </button>
+    </div>
+    {#if locError}
+      <p class="error">✗ {locError}</p>
+    {/if}
+    {#if locReport}
+      <div class="summary">
+        <p>🌐 {locReport.summary} de {locReport.total} textos</p>
+        <p class="hint mono">
+          destino: {locReport.target}
+          {#if locReport.stale?.length}
+            · desfasados: {locReport.stale.join(', ')}
+          {/if}
+          {#if locReport.missing?.length}
+            · sin destino: {locReport.missing.join(', ')}
+          {/if}
+        </p>
       </div>
     {/if}
   </section>
