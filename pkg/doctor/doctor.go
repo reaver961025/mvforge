@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
+	"github.com/reaver961025/mvforge/pkg/cefvendor"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
@@ -127,6 +128,11 @@ func Run(root string, o Options) (*Report, error) {
 		parts = append(parts, fmt.Sprintf("cef: %s", rt.ExePath()))
 	} else {
 		parts = append(parts, "cef: no vendorizado (scripts/build_taurin_cef_<plat>.sh)")
+	}
+	if st := cefvendor.Status(o.Platform); st != "" {
+		parts = append(parts, "CEF "+st)
+	} else {
+		parts = append(parts, "CEF: no vendorizado (third_party/cef/packages, scripts/make_cef_packages.sh)")
 	}
 	rep.Runtime = strings.Join(parts, "; ")
 

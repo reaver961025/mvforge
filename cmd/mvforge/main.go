@@ -29,7 +29,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
-const version = "0.8.1"
+const version = "0.9.0"
 
 const usage = `mvforge ` + version + ` — releases mejorados de juegos RPG Maker MV
 

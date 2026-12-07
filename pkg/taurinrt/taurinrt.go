@@ -102,17 +102,49 @@ func searchRoots() []string {
 
 // ValidateCefBundle checks that dir looks like a complete CEF distribution
 // for the platform (the Chromium files the cef runtime loads at startup).
+// Acepta dos layouts: el bundle plano (icudtl.dat, libcef.*, *.pak junto al
+// ejecutable, el formato histórico de [runtime] cef_dir) y el layout oficial
+// de la distribución binaria de CEF (Release/ + Resources/, el que vendoriza
+// pkg/cefvendor y publica cef-builds).
 func ValidateCefBundle(dir, platform string) error {
-	need := []string{"icudtl.dat"}
+	lib := "libcef.so"
+	elf := ""
 	if platform == "windows" {
-		need = append(need, "libcef.dll", "chrome_elf.dll")
-	} else {
-		need = append(need, "libcef.so")
+		lib = "libcef.dll"
+		elf = "chrome_elf.dll"
 	}
+	// layout oficial: Release/ (binarios) + Resources/ (*.pak, locales/…)
+	rel := filepath.Join(dir, "Release")
+	res := filepath.Join(dir, "Resources")
+	if isDir(rel) && isDir(res) {
+		var missing []string
+		missingFile(rel, lib, &missing)
+		if platform == "windows" {
+			missingFile(rel, elf, &missing)
+		}
+		if !fileIn(rel, "icudtl.dat") && !fileIn(res, "icudtl.dat") {
+			missing = append(missing, "icudtl.dat")
+		}
+		if len(globFiles(rel, "*.pak")) == 0 && len(globFiles(res, "*.pak")) == 0 {
+			missing = append(missing, "*.pak (recursos de CEF)")
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("taurinrt: %s no es una distribución CEF completa de %s; falta en Release//Resources/: %s",
+				dir, platform, strings.Join(missing, ", "))
+		}
+		return nil
+	}
+	// bundle plano junto al ejecutable
+	need := []string{"icudtl.dat", lib}
 	var missing []string
 	for _, n := range need {
 		if st, err := os.Stat(filepath.Join(dir, n)); err != nil || st.IsDir() {
 			missing = append(missing, n)
+		}
+	}
+	if elf != "" {
+		if st, err := os.Stat(filepath.Join(dir, elf)); err != nil || st.IsDir() {
+			missing = append(missing, elf)
 		}
 	}
 	if paks, _ := filepath.Glob(filepath.Join(dir, "*.pak")); len(paks) == 0 {
@@ -123,6 +155,39 @@ func ValidateCefBundle(dir, platform string) error {
 			dir, platform, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// CefSourceDirs returns the source directories to copy into a release: the
+// official distribution layout contributes Release/ + Resources/ (merged
+// next to the launcher), a flat bundle is the directory itself.
+func CefSourceDirs(dir string) []string {
+	rel := filepath.Join(dir, "Release")
+	res := filepath.Join(dir, "Resources")
+	if isDir(rel) && isDir(res) {
+		return []string{rel, res}
+	}
+	return []string{dir}
+}
+
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+func fileIn(dir, name string) bool {
+	st, err := os.Stat(filepath.Join(dir, name))
+	return err == nil && !st.IsDir()
+}
+
+func missingFile(dir, name string, missing *[]string) {
+	if !fileIn(dir, name) {
+		*missing = append(*missing, name)
+	}
+}
+
+func globFiles(dir, pattern string) []string {
+	m, _ := filepath.Glob(filepath.Join(dir, pattern))
+	return m
 }
 
 // ExePath is the full path of the runtime executable.
@@ -187,9 +252,12 @@ func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 	}
 	if r.Engine == EngineCef && r.CefDir != "" {
 		// la distribución CEF (libcef, *.pak, locales/…) vive junto al
-		// ejecutable: el runtime cef la carga al arrancar
-		if err := copyTree(r.CefDir, dstDir); err != nil {
-			return "", fmt.Errorf("taurinrt: instalando el bundle CEF: %w", err)
+		// ejecutable: el runtime cef la carga al arrancar. El layout oficial
+		// de la distribución aporta Release/ + Resources/ — se fusionan.
+		for _, src := range CefSourceDirs(r.CefDir) {
+			if err := copyTree(src, dstDir); err != nil {
+				return "", fmt.Errorf("taurinrt: instalando el bundle CEF: %w", err)
+			}
 		}
 	}
 	return dst, nil

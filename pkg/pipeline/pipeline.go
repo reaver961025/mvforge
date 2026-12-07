@@ -21,6 +21,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
+	"github.com/reaver961025/mvforge/pkg/cefvendor"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/installer"
@@ -334,10 +335,19 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if rt != nil && engine == taurinrt.EngineCef {
 		cefDir := o.Cfg.Runtime.CefDir
 		if cefDir == "" {
-			return nil, fmt.Errorf("runtime cef: falta [runtime] cef_dir con la distribución CEF (icudtl.dat, libcef.*, chrome_elf.dll, *.pak)")
-		}
-		if !filepath.IsAbs(cefDir) {
-			cefDir = filepath.Join(proj.Root, cefDir)
+			// sin cef_dir: usar la distribución CEF vendorizada en el repo
+			// (third_party/cef/packages → caché del usuario). Si tampoco hay
+			// paquetes vendorizados, error claro con ambas salidas.
+			vend, verr := cefvendor.Ensure(o.Platform, func(m string) { o.emit("runtime", m, 0.85) })
+			if verr != nil {
+				return nil, fmt.Errorf("runtime cef: falta [runtime] cef_dir con la distribución CEF (icudtl.dat, libcef.*, chrome_elf.dll, *.pak) y no hay paquetes vendorizados: %w", verr)
+			}
+			cefDir = vend
+			o.emit("runtime", fmt.Sprintf("CEF vendorizado: Chromium %s desde %s", cefvendor.ChromiumVersion, cefDir), 0.88)
+		} else {
+			if !filepath.IsAbs(cefDir) {
+				cefDir = filepath.Join(proj.Root, cefDir)
+			}
 		}
 		if err := taurinrt.ValidateCefBundle(cefDir, o.Platform); err != nil {
 			return nil, err

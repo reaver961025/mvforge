@@ -2,6 +2,8 @@ package pipeline_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,4 +138,76 @@ func TestRunRuntimeCef(t *testing.T) {
 	if res2.RuntimeEngine != "wry" || res2.Runtime != nil {
 		t.Errorf("wry default: engine=%q runtime=%+v", res2.RuntimeEngine, res2.Runtime)
 	}
+}
+
+// TestRunRuntimeCefVendorized verifica el camino nuevo de v0.9.0: sin
+// [runtime] cef_dir, mvforge usa la distribución CEF vendorizada en
+// third_party/cef/packages (los trozos del fixture los parte el paquete
+// cefvendor) y el release sale con el Chromium embebido igual.
+func TestRunRuntimeCefVendorized(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	dir, ok := mkCefThirdParty(t)
+	if !ok {
+		t.Skip("avifenc vendored no disponible")
+	}
+	// vendoriza los paquetes CEF (fixture partido en .partNN + SHA256SUMS)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "cefvendor", "testdata", "fixture_linux64.tar.bz2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := len(raw) / 2
+	base := "cef_binary_9.9.9+gtest+chromium-99.0.9999.0_linux64_minimal.tar.bz2"
+	pkg := filepath.Join(dir, "cef", "packages")
+	os.MkdirAll(pkg, 0o755)
+	os.WriteFile(filepath.Join(pkg, base+".part00"), raw[:half], 0o644)
+	os.WriteFile(filepath.Join(pkg, base+".part01"), raw[half:], 0o644)
+	os.WriteFile(filepath.Join(pkg, "SHA256SUMS"), []byte(sha256hex(raw)+"  "+base+"\n"), 0o644)
+	// caché aislada
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+
+	m := fixture.New(t.TempDir())
+	cfg := config.Default()
+	cfg.Runtime.Engine = "cef" // sin CefDir: debe usar el vendorizado
+	var events []pipeline.Event
+	res, err := pipeline.Run(context.Background(), pipeline.Options{
+		ProjectPath: m.Root,
+		Cfg:         cfg,
+		Platform:    "linux",
+		Formats:     []string{"portable"},
+		OutputDir:   t.TempDir(),
+		WorkDir:     t.TempDir(),
+		Report:      func(e pipeline.Event) { events = append(events, e) },
+	})
+	if err != nil {
+		t.Fatalf("pipeline.Run cef vendorizado: %v", err)
+	}
+	if res.RuntimeEngine != "cef" {
+		t.Errorf("RuntimeEngine = %q", res.RuntimeEngine)
+	}
+	sawVendor := false
+	for _, e := range events {
+		if e.Step == "runtime" && strings.Contains(e.Detail, "vendorizado") {
+			sawVendor = true
+		}
+	}
+	if !sawVendor {
+		t.Error("sin evento de CEF vendorizado")
+	}
+	found := 0
+	_ = filepath.WalkDir(filepath.Dir(res.StagingDir), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && (d.Name() == "libcef.so" || d.Name() == "cef.pak") {
+			found++
+		}
+		return nil
+	})
+	if found < 2 {
+		t.Errorf("release con CEF vendorizado sin el bundle (archivos=%d)", found)
+	}
+}
+
+func sha256hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }

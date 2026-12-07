@@ -19,3 +19,12 @@ node_modules/
 # Keep the vendored prebuilt runtimes (taurin-bin, avifenc, 7zz, sfx,
 # appimage, squashfs) — they are part of the offline-capable bundle.
 !third_party/taurin-bin/
+
+# CEF vendorizado: los paquetes partidos (.partNN + SHA256SUMS) SÍ se
+# versionan; lo que NO se versiona son los tarballs reensamblados ni las
+# distribuciones extraídas (se regeneran desde packages/, ver
+# third_party/cef/README.md y pkg/cefvendor).
+third_party/cef/packages/*.tar.bz2
+third_party/cef/linux64/
+third_party/cef/windows64/
+third_party/cef/*.partial

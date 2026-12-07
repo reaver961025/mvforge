@@ -6,6 +6,31 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.9.0: **CEF vendorizado — Chromium embebido sin compilar nada**.
+- La distribución binaria oficial de CEF (canal stable) va vendorizada en
+  `third_party/cef/packages` para Linux y Windows: **CEF 158.0.7 con
+  Chromium 158.0.8127.108**, la estable más moderna. Los tarballs oficiales
+  superan el límite de 100 MB por archivo de GitHub, así que se versionan
+  partidos en trozos de 90 MB con su `SHA256SUMS`
+  (`scripts/make_cef_packages.sh`).
+- `mvforge build -runtime cef` ya **no exige `[runtime] cef_dir`**: si no se
+  configura, reensambla y extrae los paquetes vendorizados en streaming
+  (Go puro: `compress/bzip2` + `archive/tar`, sin herramientas externas,
+  con verificación SHA-256) al caché del usuario y usa esa distribución.
+  El release del juego recibe `Release/` + `Resources/` fusionados junto al
+  lanzador — el juego lleva **su propio Chromium**, sin depender del WebView
+  del sistema ni de descargas.
+- **Linux compatible con Ubuntu 22.04**: `libcef.so` enlaza como máximo
+  contra **glibc 2.25** (verificado con `objdump -T`), muy por debajo del
+  glibc 2.35 de jammy. **AVIF incluido en ambos**: el decodificador dav1d
+  (`image/avif`) va de serie en libcef.so y libcef.dll — el transcodificador
+  AVIF del pipeline y el del Chromium del runtime quedan cubiertos.
+- El layout acepta dos formas: el bundle plano histórico (`icudtl.dat`,
+  `libcef.*`, `*.pak` junto al ejecutable) y el layout oficial de la
+  distribución (`Release/` + `Resources/`); `mvforge doctor` muestra el
+  estado de la distribución vendorizada. Más detalles en
+  `third_party/cef/README.md`.
+
 Novedades v0.8.1:
 - **fix crítico del parche errlog**: el bootstrap de errores se inyectaba en
   `index.html` como JS crudo **sin `<script>`** y el navegador lo pintaba
