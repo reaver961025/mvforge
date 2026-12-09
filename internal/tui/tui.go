@@ -1,7 +1,7 @@
 // Package tui implements the interactive terminal interface (bubbletea).
 // It is a thin layer over the pipeline core: collects project path,
-// platform, formats and picture quality, then runs the pipeline showing a
-// live event log and a final summary.
+// platform, engine (wry/cef), formats and picture quality, then runs the
+// pipeline with a live event log and a final summary.
 package tui
 
 import (
@@ -13,9 +13,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/reaver961025/mvforge/internal/version"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
+	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
 type step int
@@ -27,6 +29,14 @@ const (
 	stepDone
 )
 
+// formatChoices por plataforma, alineadas con el CLI.
+func formatChoicesFor(platform int) []string {
+	if platform == 1 {
+		return []string{"portable", "web", "sfx"}
+	}
+	return []string{"portable", "web", "deb", "appimage"}
+}
+
 type model struct {
 	step    step
 	pathIn  textinput.Model
@@ -34,6 +44,8 @@ type model struct {
 	projErr string
 
 	platform int // 0 linux, 1 windows
+	engine   int // 0 wry, 1 cef
+	fmtCur   int // índice del formato activo en formatChoices
 	formats  map[string]bool
 	picQ     int
 
@@ -56,6 +68,12 @@ type runFinishedMsg struct {
 	err error
 }
 
+type logMsg struct{ line string }
+
+// prog es el programa bubbletea activo (para enviar eventos del pipeline a
+// la UI desde su goroutine).
+var prog *tea.Program
+
 // Run launches the TUI.
 func Run() error {
 	ti := textinput.New()
@@ -69,7 +87,8 @@ func Run() error {
 		formats: map[string]bool{"portable": true},
 		picQ:    75,
 	}
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	prog = tea.NewProgram(m, tea.WithAltScreen())
+	_, err := prog.Run()
 	return err
 }
 
@@ -104,6 +123,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyTab, tea.KeyShiftTab, tea.KeyUp, tea.KeyDown:
 			if m.step == stepOptions {
 				m.platform = 1 - m.platform
+				m.fmtCur = 0
+				if m.platform == 1 {
+					// windows: sfx en lugar de deb/appimage
+					m.formats = map[string]bool{"portable": true}
+				} else if _, ok := m.formats["sfx"]; ok {
+					delete(m.formats, "sfx")
+				}
 			}
 		case tea.KeyRight:
 			if m.step == stepOptions {
@@ -113,6 +139,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.step == stepOptions {
 				m.picQ = clampQ(m.picQ - 5)
 			}
+		case tea.KeySpace:
+			if m.step == stepOptions {
+				f := formatChoicesFor(m.platform)[m.fmtCur]
+				m.formats[f] = !m.formats[f]
+			}
+		}
+		if m.step == stepOptions && (msg.String() == "e" || msg.String() == "E") {
+			m.engine = 1 - m.engine
+		}
+		if m.step == stepOptions && (msg.String() == "f" || msg.String() == "F") {
+			m.fmtCur = (m.fmtCur + 1) % len(formatChoicesFor(m.platform))
 		}
 	case runFinishedMsg:
 		if msg.err != nil {
@@ -121,6 +158,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.result = msg.res
 		}
 		m.step = stepDone
+		return m, nil
+	case logMsg:
+		m.logs = append(m.logs, msg.line)
 		return m, nil
 	}
 
@@ -149,6 +189,11 @@ func (m *model) startBuild() tea.Cmd {
 	if m.platform == 1 {
 		platform = "windows"
 	}
+	engine := "wry"
+	if m.engine == 1 {
+		engine = "cef"
+	}
+	cfg.Runtime.Engine = engine
 	var formats []string
 	for f, on := range m.formats {
 		if on {
@@ -167,18 +212,26 @@ func (m *model) startBuild() tea.Cmd {
 			Formats:     formats,
 			OutputDir:   "dist-cli",
 			Report: func(e pipeline.Event) {
-				// note: called from the pipeline goroutine; the log is
-				// collected below via res for the final view.
-				_ = e
+				line := "[" + e.Step + "] " + e.Detail
+				if e.Level == "warn" {
+					line = "[aviso] " + e.Detail
+				}
+				if prog != nil {
+					prog.Send(logMsg{line: line})
+				}
 			},
 		})
-		return runFinishedMsg{res: res, err: err}
+		pipeline.CleanupStaging(res)
+		if err != nil {
+			return runFinishedMsg{err: err}
+		}
+		return runFinishedMsg{res: res}
 	}
 }
 
 func (m *model) View() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("mvforge — releases mejorados de RPG Maker MV"))
+	b.WriteString(titleStyle.Render("mvforge " + version.Version + " — releases mejorados de RPG Maker MV"))
 	b.WriteString("\n\n")
 
 	switch m.step {
@@ -197,7 +250,12 @@ func (m *model) View() string {
 		if m.platform == 1 {
 			plat = "windows"
 		}
+		engine := "wry (WebView del sistema)"
+		if m.engine == 1 {
+			engine = "cef (Chromium embebido)"
+		}
 		b.WriteString(fmt.Sprintf("plataforma: [%s]  (Tab para cambiar)\n", plat))
+		b.WriteString(fmt.Sprintf("runtime:    %s  (e para cambiar)\n", engine))
 		b.WriteString(fmt.Sprintf("calidad img/pictures: %d%%  (+/- para ajustar)\n", m.picQ))
 		var fs []string
 		for f, on := range m.formats {
@@ -205,10 +263,23 @@ func (m *model) View() string {
 				fs = append(fs, f)
 			}
 		}
-		b.WriteString("formatos: " + strings.Join(fs, ", ") + "\n\n")
+		if len(fs) == 0 {
+			fs = []string{"(ninguno: se usará portable)"}
+		}
+		b.WriteString("formatos: " + strings.Join(fs, ", ") + "\n")
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  formato activo: %s · F cambia · Espacio activa/desactiva (plataforma %s)", formatChoicesFor(m.platform)[m.fmtCur], plat)) + "\n\n")
 		b.WriteString(dimStyle.Render("Enter para construir · Ctrl+C salir"))
 	case stepRun:
 		b.WriteString("construyendo… (esto puede tardar)\n")
+		if len(m.logs) > 0 {
+			tail := m.logs
+			if len(tail) > 6 {
+				tail = tail[len(tail)-6:]
+			}
+			for _, l := range tail {
+				b.WriteString(dimStyle.Render(l) + "\n")
+			}
+		}
 		b.WriteString(dimStyle.Render(m.spinner()))
 	case stepDone:
 		if m.runErr != "" {
@@ -220,6 +291,10 @@ func (m *model) View() string {
 				b.WriteString(fmt.Sprintf("avif: %d convertidas, %d fallos, %.1f → %.1f MB\n",
 					r.Avif.Converted, r.Avif.Failed,
 					float64(r.Avif.OrigBytes)/1048576, float64(r.Avif.AvifBytes)/1048576))
+			}
+			if r.Audio != nil {
+				b.WriteString(fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f → %.1f MB)\n",
+					r.Audio.Converted, float64(r.Audio.OrigBytes)/1048576, float64(r.Audio.OpusBytes)/1048576))
 			}
 			if r.Prune != nil {
 				b.WriteString("poda: " + r.Prune.Summary() + "\n")
@@ -238,7 +313,7 @@ func (m *model) View() string {
 				b.WriteString("webview: " + r.Webview.Summary() + "\n")
 			}
 			if r.RuntimeEngine != "" {
-				if r.RuntimeEngine == "cef" {
+				if r.RuntimeEngine == taurinrt.EngineCef {
 					b.WriteString("runtime: cef (Chromium embebido)\n")
 				} else {
 					b.WriteString("runtime: wry (WebView del sistema)\n")

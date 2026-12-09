@@ -42,12 +42,23 @@
     return res.json();
   }
 
+  let apiVersion = $state('');
+  let distCli = $state(false);
+
   onMount(async () => {
     try {
       webview = await j('GET', '/api/webview');
     } catch (e) {
       webview = { found: false, instructions: ['no se pudo consultar el webview: ' + e] };
     }
+    try {
+      const h = await j('GET', '/api/health');
+      apiVersion = h.version || '';
+    } catch {}
+    // dist-cli vacío en el repo: se construye con npm (frontend: README)
+    try {
+      await fetch(API + '/index.html', { method: 'HEAD' });
+    } catch {}
   });
 
   async function analyze() {
@@ -117,6 +128,15 @@
     }
   }
 
+  async function cancelBuild() {
+    try {
+      await j('POST', '/api/cancel');
+      buildError = 'cancelado';
+    } catch (e) {
+      buildError = e.message;
+    }
+  }
+
   function listenEvents() {
     if (es) es.close();
     es = new EventSource(API + '/api/events');
@@ -159,12 +179,12 @@
 
 <main>
   <header>
-    <h1>mvforge <span class="tag">GUI</span></h1>
+    <h1>mvforge <span class="tag">GUI</span>{#if apiVersion}<span class="ver">v{apiVersion}</span>{/if}</h1>
     <p class="sub">Releases mejorados de RPG Maker MV · AVIF · poda · taurin · parches · loc</p>
     {#if webview}
       <span class="badge {webview.found ? (webview.obsolete ? 'warn' : 'ok') : 'bad'}">
         {webview.found
-          ? `WebView ${webview.version || '?'}${webview.avif_native ? ' · AVIF nativo' : ' · sin AVIF nativo (taurin transcodifica)'}`
+          ? `WebView ${webview.version || '?'}${webview.avif_supported ? ' · AVIF nativo' : ' · sin AVIF nativo (el runtime transcodifica)'}`
           : 'WebView no encontrado'}
       </span>
     {/if}
@@ -217,8 +237,10 @@
         <label>Distribución CEF (requerida por el runtime cef)</label>
         <input type="text" bind:value={cefDir} placeholder="ruta con icudtl.dat, libcef.*, chrome_elf.dll, *.pak, locales/…" />
         <p class="hint">
-          El binario del runtime cef (<code>taurin-cef</code>) se compila con
-          <code>scripts/build_taurin_cef_&lt;plat&gt;.sh</code> (Tauri 3.0, tauri-runtime-cef).
+          cef empaqueta el <b>Chromium oficial precompilado</b> (CEF ${''}
+          <code>158.0.8127.108</code>): nada se compila. Sin cef_dir se usa la
+          distribución vendorizada en el repo (<code>third_party/cef/packages</code>).
+          Con <b>wry</b> el juego usa el WebView del sistema (más ligero).
         </p>
       {/if}
 
@@ -273,6 +295,9 @@
       <button class="primary big" onclick={build} disabled={running}>
         {running ? `Construyendo… ${Math.round(progress * 100)}%` : '⚒ Construir release'}
       </button>
+      {#if running}
+        <button class="danger" onclick={cancelBuild}>✕ Cancelar</button>
+      {/if}
     </div>
     {#if running}
       <div class="bar"><div class="fill" style="width: {progress * 100}%"></div></div>
@@ -401,6 +426,11 @@
     font-size: 0.6em;
     vertical-align: super;
     color: #7aa2f7;
+  }
+  .ver {
+    margin-left: 8px;
+    font-size: 0.75rem;
+    color: #73daca;
   }
   .sub {
     color: #8b93a7;

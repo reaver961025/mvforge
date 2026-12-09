@@ -1,7 +1,17 @@
 // Package taurinrt manages the vendored taurin runtime binaries: locating
-// the prebuilt executable for a target platform (third_party/taurin-bin/),
-// verifying checksums, and copying it into a release with the libraries it
-// needs (libdav1d for the AVIF transcoding on Linux).
+// the prebuilt executables for a target platform (third_party/taurin-bin/),
+// verifying checksums, and copying them into a release with the files they
+// need.
+//
+// Engines:
+//   - wry: the system WebView (taurin: WebView2 on Windows, WebKitGTK on
+//     Linux) plus, on Linux, lib/libdav1d.so.7 for AVIF transcoding;
+//   - cef: an embedded Chromium (official CEF distribution, no compile
+//     needed). The launcher is the prebuilt cefsimple/cefclient binary
+//     published by the CEF project itself; the Chromium resources
+//     (libcef.*, icudtl.dat, *.pak, locales/) are installed next to it
+//     from [runtime] cef_dir or the CEF distribution vendored in the repo
+//     (third_party/cef/packages, pkg/cefvendor).
 package taurinrt
 
 import (
@@ -17,12 +27,10 @@ import (
 )
 
 // ErrNotFound is returned when no runtime binary exists for a platform.
-var ErrNotFound = errors.New("taurinrt: binario del runtime no encontrado en third_party/taurin-bin (compílalo con scripts/build_taurin_<plat>.sh)")
+var ErrNotFound = errors.New("taurinrt: binario del runtime no encontrado en third_party/taurin-bin (descárgalo de https://github.com/reaver961025/mvforge/releases)")
 
-// Runtime engines: wry uses the system WebView (WebView2, WKWebView,
-// WebKitGTK); cef bundles its own Chromium build (Tauri 3.0
-// tauri-runtime-cef). The cef flavor lives beside the wry binary as
-// taurin-cef / taurin-cef.exe and needs a CEF distribution next to it.
+// Runtime engines. wry uses the system WebView (taurin); cef bundles its own
+// Chromium (official CEF distribution + its prebuilt launcher).
 const (
 	EngineWry = "wry"
 	EngineCef = "cef"
@@ -63,29 +71,26 @@ func ExeNameFor(platform, engine string) string {
 	return base
 }
 
-// Find locates the prebuilt wry runtime for platform using the same search
-// roots as avifconv (env, ./third_party, exe-relative).
+// Find locates the prebuilt wry runtime for platform using the shared search
+// roots (env, ./third_party, exe-relative; see pkg/thirdparty).
 func Find(platform string) (*Runtime, error) {
 	return FindEngine(platform, EngineWry)
 }
 
 // FindEngine locates the prebuilt runtime for the given engine flavor.
 func FindEngine(platform, engine string) (*Runtime, error) {
-	for _, r := range searchRoots() {
+	for _, r := range thirdpartyRoots() {
 		dir := filepath.Join(r, "taurin-bin", platform)
 		exe := filepath.Join(dir, ExeNameFor(platform, engine))
 		if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() {
 			return &Runtime{Platform: platform, Dir: dir, Engine: engine}, nil
 		}
 	}
-	if engine == EngineCef {
-		return nil, fmt.Errorf("taurinrt: binario cef no vendorizado en third_party/taurin-bin/%s/%s (compílalo con scripts/build_taurin_cef_%s.sh)",
-			platform, ExeNameFor(platform, engine), platform)
-	}
 	return nil, ErrNotFound
 }
 
-func searchRoots() []string {
+// thirdpartyRoots returns the third_party search roots in priority order.
+func thirdpartyRoots() []string {
 	var roots []string
 	if v := os.Getenv("MVFORGE_THIRD_PARTY"); v != "" {
 		roots = append(roots, v)
@@ -119,7 +124,7 @@ func ValidateCefBundle(dir, platform string) error {
 	if isDir(rel) && isDir(res) {
 		var missing []string
 		missingFile(rel, lib, &missing)
-		if platform == "windows" {
+		if elf != "" {
 			missingFile(rel, elf, &missing)
 		}
 		if !fileIn(rel, "icudtl.dat") && !fileIn(res, "icudtl.dat") {
@@ -129,30 +134,29 @@ func ValidateCefBundle(dir, platform string) error {
 			missing = append(missing, "*.pak (recursos de CEF)")
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("taurinrt: %s no es una distribución CEF completa de %s; falta en Release//Resources/: %s",
+			return fmt.Errorf("taurinrt: %s no es una distribución CEF completa de %s; falta en Release/ y/o Resources/: %s",
 				dir, platform, strings.Join(missing, ", "))
 		}
 		return nil
 	}
 	// bundle plano junto al ejecutable
-	need := []string{"icudtl.dat", lib}
-	var missing []string
-	for _, n := range need {
+	var miss []string
+	for _, n := range []string{"icudtl.dat", lib} {
 		if st, err := os.Stat(filepath.Join(dir, n)); err != nil || st.IsDir() {
-			missing = append(missing, n)
+			miss = append(miss, n)
 		}
 	}
 	if elf != "" {
 		if st, err := os.Stat(filepath.Join(dir, elf)); err != nil || st.IsDir() {
-			missing = append(missing, elf)
+			miss = append(miss, elf)
 		}
 	}
 	if paks, _ := filepath.Glob(filepath.Join(dir, "*.pak")); len(paks) == 0 {
-		missing = append(missing, "*.pak (recursos de CEF)")
+		miss = append(miss, "*.pak (recursos de CEF)")
 	}
-	if len(missing) > 0 {
+	if len(miss) > 0 {
 		return fmt.Errorf("taurinrt: %s no parece una distribución CEF completa de %s; falta: %s",
-			dir, platform, strings.Join(missing, ", "))
+			dir, platform, strings.Join(miss, ", "))
 	}
 	return nil
 }
@@ -209,9 +213,35 @@ func (r *Runtime) SHA256() (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// LaunchArgs returns the flags a launcher (start.sh/start.bat, .deb
+// wrapper, desktop entry) must pass to the runtime executable.
+func (r *Runtime) LaunchArgs() []string {
+	if r.Engine != EngineCef {
+		return nil
+	}
+	// cefsimple/cefclient: cargar file:// de www/ y dejar que el juego lea
+	// data/*.json, img/ y audio/ por XHR desde file:// (el patrón MV).
+	return []string{
+		"--no-sandbox",
+		"--allow-universal-access-from-files",
+		"--url=file://www/index.html",
+	}
+}
+
+// LauncherScript renders the platform launcher that starts the installed
+// executable (named exeFile) with the engine's launch arguments.
+func (r *Runtime) LauncherScript(exeFile string) string {
+	args := strings.Join(r.LaunchArgs(), " ")
+	if r.Platform == "linux" {
+		return "#!/bin/sh\n# Lanzador generado por mvforge — runtime " + r.Engine + "\ncd \"$(dirname \"$0\")\"\nexec ./" + exeFile + " " + args + " \"$@\"\n"
+	}
+	return "@echo off\nrem Lanzador generado por mvforge - runtime " + r.Engine + "\nsetlocal\ncd /d \"%~dp0\"\n" + exeFile + " " + args + " %*\nendlocal\n"
+}
+
 // Install copies the runtime into dstDir with the launch name launchName
-// (usually the sanitized game title). For Linux it also copies lib/ with
-// libdav1d.so.7 (needed by the rpath $ORIGIN/lib used at build time).
+// (usually the sanitized game title). For wry/Linux it also copies lib/
+// (libdav1d.so.7, rpath $ORIGIN/lib); for cef the Chromium resources are
+// installed next to the launcher so it finds them on startup.
 // It returns the path of the installed executable.
 func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -227,9 +257,21 @@ func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 	if err := copyFile(r.ExePath(), dst, 0o755); err != nil {
 		return "", fmt.Errorf("taurinrt: %w", err)
 	}
-	if r.Platform == "linux" {
+	switch {
+	case r.Engine == EngineCef:
+		// la distribución CEF (libcef, *.pak, locales/…) vive junto al
+		// ejecutable: el lanzador la carga al arrancar. El layout oficial
+		// de la distribución aporta Release/ + Resources/ — se fusionan.
+		if r.CefDir != "" {
+			for _, src := range CefSourceDirs(r.CefDir) {
+				if err := copyTree(src, dstDir); err != nil {
+					return "", fmt.Errorf("taurinrt: instalando el bundle CEF: %w", err)
+				}
+			}
+		}
+	case r.Platform == "linux" && r.Engine == EngineWry:
 		srcLib := filepath.Join(r.Dir, "lib")
-		if st, err := os.Stat(srcLib); err == nil && st.IsDir() {
+		if isDir(srcLib) {
 			_ = filepath.WalkDir(srcLib, func(p string, d os.DirEntry, err error) error {
 				if err != nil || !d.Type().IsRegular() {
 					return nil
@@ -240,23 +282,12 @@ func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 				return copyFile(p, target, 0o644)
 			})
 		}
-	}
-	if r.Platform == "windows" {
-		// DLLs auxiliares (WebView2Loader.dll) junto al exe.
+	default:
+		// wry/windows: DLLs auxiliares (WebView2Loader.dll) junto al exe.
 		dlls, _ := filepath.Glob(filepath.Join(r.Dir, "*.dll"))
 		for _, dll := range dlls {
 			if err := copyFile(dll, filepath.Join(dstDir, filepath.Base(dll)), 0o644); err != nil {
 				return "", fmt.Errorf("taurinrt: %w", err)
-			}
-		}
-	}
-	if r.Engine == EngineCef && r.CefDir != "" {
-		// la distribución CEF (libcef, *.pak, locales/…) vive junto al
-		// ejecutable: el runtime cef la carga al arrancar. El layout oficial
-		// de la distribución aporta Release/ + Resources/ — se fusionan.
-		for _, src := range CefSourceDirs(r.CefDir) {
-			if err := copyTree(src, dstDir); err != nil {
-				return "", fmt.Errorf("taurinrt: instalando el bundle CEF: %w", err)
 			}
 		}
 	}
@@ -265,7 +296,7 @@ func (r *Runtime) Install(dstDir, launchName string) (string, error) {
 
 // copyTree copies every regular file under src into dst preserving the
 // relative layout (used for the CEF distribution: top-level resources plus
-// subdirectories like locales/ or swiftshader/).
+// subdirectories like locales/).
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -283,9 +314,11 @@ func copyTree(src, dst string) error {
 	})
 }
 
-// NeedsDav1d reports whether the platform bundle expects libdav1d.so.7.
-// (Only Linux: the AVIF transcoder is linked there.)
-func NeedsDav1d(platform string) bool { return platform != "windows" }
+// NeedsDav1d reports whether the bundle expects libdav1d.so.7. Only the
+// Linux wry runtime links the AVIF transcoder; cef decodes AVIF in Chromium.
+func NeedsDav1d(platform, engine string) bool {
+	return platform != "windows" && engine != EngineCef
+}
 
 func copyFile(src, dst string, perm os.FileMode) error {
 	in, err := os.Open(src)

@@ -35,7 +35,11 @@ func TestServerToolsAndSkills(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"mvforge_version", "mvforge_check_webview", "mvforge_analyze_project", "mvforge_build"} {
+	for _, want := range []string{
+		"mvforge_version", "mvforge_check_webview", "mvforge_analyze_project",
+		"mvforge_build", "mvforge_doctor", "mvforge_loc_extract",
+		"mvforge_loc_apply", "mvforge_decrypt_assets", "mvforge_encrypt_assets",
+	} {
 		if !names[want] {
 			t.Errorf("falta tool %q (tools=%v)", want, names)
 		}

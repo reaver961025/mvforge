@@ -62,6 +62,9 @@ func TestRunRuntimeCef(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode")
 	}
+	// aislar el caché de cefvendor del usuario (XDG_CACHE_HOME→tmp): el
+	// test fuerza el camino "sin cef_dir" y no debe heredar un caché real
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	if _, ok := mkCefThirdParty(t); !ok {
 		t.Skip("avifenc vendored no disponible")
 	}
@@ -126,6 +129,33 @@ func TestRunRuntimeCef(t *testing.T) {
 	if !sawCef {
 		t.Error("sin evento runtime cef")
 	}
+	// el release instala taurin-cef (no "taurin") y el launcher lleva los
+	// switches CEF del runtime
+	var launcher []byte
+	var launcherPath string
+	_ = filepath.WalkDir(filepath.Dir(res.StagingDir), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			switch d.Name() {
+			case "start.sh":
+				launcher, _ = os.ReadFile(p)
+				launcherPath = p
+			case "taurin-cef":
+				return nil // presente
+			}
+		}
+		return nil
+	})
+	if launcherPath == "" {
+		t.Fatal("release cef sin start.sh")
+	}
+	for _, want := range []string{"--url=file://www/index.html", "--no-sandbox", "--allow-universal-access-from-files", "taurin-cef"} {
+		if !strings.Contains(string(launcher), want) {
+			t.Errorf("start.sh cef sin %q: %s", want, launcher)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(launcherPath), "taurin-cef")); err != nil {
+		t.Errorf("release cef sin ejecutable taurin-cef: %v", err)
+	}
 
 	// wry (default) no cambia: sin binario wry en el third_party temporal,
 	// el pipeline empaca solo el juego y el engine reportado es wry
@@ -148,6 +178,8 @@ func TestRunRuntimeCefVendorized(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode")
 	}
+	// ídem TestRunRuntimeCef: sin caché global heredado
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	dir, ok := mkCefThirdParty(t)
 	if !ok {
 		t.Skip("avifenc vendored no disponible")

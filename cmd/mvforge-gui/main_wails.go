@@ -24,13 +24,13 @@ func runWindow(url string) {
 		Description: "Releases mejorados de juegos RPG Maker MV (AVIF · poda · taurin)",
 	})
 	application.NewWindow(application.WebviewWindowOptions{
-		Name:     "main",
-		Title:    "mvforge — releases RPG Maker MV",
-		Width:    980,
-		Height:   780,
-		MinWidth: 480,
+		Name:      "main",
+		Title:     "mvforge — releases RPG Maker MV",
+		Width:     980,
+		Height:    780,
+		MinWidth:  480,
 		MinHeight: 560,
-		URL:      url,
+		URL:       url,
 	})
 	if err := app.Run(); err != nil {
 		os.Stderr.WriteString("mvforge-gui (wails): " + err.Error() + "\n")

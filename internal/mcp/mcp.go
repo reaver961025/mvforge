@@ -20,9 +20,9 @@ import (
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
-)
 
-const Version = "0.1.0"
+	"github.com/reaver961025/mvforge/internal/version"
+)
 
 // ---------- input/output types ----------
 
@@ -65,6 +65,9 @@ type buildIn struct {
 	Formats  []string       `json:"formats,omitempty" jsonschema:"portable,web,sfx,deb,appimage,all (web=zip HTML5 para hosts estáticos/itch.io)"`
 	Out      string         `json:"out,omitempty" jsonschema:"directorio de salida (default dist-cli)"`
 	Quality  map[string]int `json:"quality,omitempty" jsonschema:"calidad AVIF por subcarpeta de img (0-100), ej. pictures=75"`
+	Engine   string         `json:"engine,omitempty" jsonschema:"runtime del release: wry (WebView del sistema) o cef (Chromium embebido, oficial CEF); default wry"`
+	Variants []string       `json:"variants,omitempty" jsonschema:"idiomas separados; cada uno aplica loc/<lang>.csv y añade artefactos -<lang>"`
+	LocDir   string         `json:"loc_dir,omitempty" jsonschema:"directio con <lang>.csv; default <project>/loc"`
 }
 
 type buildOut struct {
@@ -73,6 +76,7 @@ type buildOut struct {
 	Prune     string        `json:"prune_summary"`
 	Webview   string        `json:"webview_summary"`
 	ErrLog    bool          `json:"errlog_injected"`
+	Runtime   string        `json:"runtime_engine,omitempty"`
 }
 
 type artifactOut struct {
@@ -132,7 +136,7 @@ func addCryptTool(s *mcp.Server, name, desc string, mode rpgmvcrypt.Mode) {
 
 // NewServer builds the mcp.Server with all tools and skills.
 func NewServer() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "mvforge", Version: Version}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "mvforge", Version: version.Version}, nil)
 
 	addCommonTools(s)
 	addCryptTool(s, "mvforge_decrypt_assets",
@@ -141,6 +145,8 @@ func NewServer() *mcp.Server {
 	addCryptTool(s, "mvforge_encrypt_assets",
 		"Cifra los assets planos del proyecto (png/ogg/m4a → rpgmvp/rpgmvo/rpgmvm) al formato RPG Maker MV con la clave de data/System.json y activa las banderas hasEncrypted*.",
 		rpgmvcrypt.EncryptMode)
+	addDoctorTool(s)
+	addLocTools(s)
 	addSkills(s)
 	return s
 }
@@ -150,7 +156,7 @@ func addCommonTools(s *mcp.Server) {
 		Name:        "mvforge_version",
 		Description: "Versión de mvforge.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in emptyIn) (*mcp.CallToolResult, versionOut, error) {
-		return nil, versionOut{Version: Version}, nil
+		return nil, versionOut{Version: version.Version}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -226,6 +232,9 @@ func addCommonTools(s *mcp.Server) {
 				return nil, buildOut{}, err
 			}
 		}
+		if in.Engine != "" {
+			cfg.Runtime.Engine = in.Engine
+		}
 		var log []string
 		res, err := pipeline.Run(ctx, pipeline.Options{
 			ProjectPath: in.Project,
@@ -244,7 +253,8 @@ func addCommonTools(s *mcp.Server) {
 		if err != nil {
 			return nil, buildOut{}, fmt.Errorf("%w; progreso: %s", err, strings.Join(log, " | "))
 		}
-		bo := buildOut{ErrLog: res.ErrLog}
+		defer pipeline.CleanupStaging(res)
+		bo := buildOut{ErrLog: res.ErrLog, Runtime: res.RuntimeEngine}
 		for _, a := range res.Artifacts {
 			bo.Artifacts = append(bo.Artifacts, artifactOut{Kind: a.Kind, Path: a.Path, MB: float64(a.Size) / 1048576})
 		}
@@ -308,7 +318,7 @@ func ServeHTTP(addr string) error {
 	// health raíz para descubrimiento rápido
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"server": "mvforge", "mcp": "/mcp", "version": Version})
+		json.NewEncoder(w).Encode(map[string]string{"server": "mvforge", "mcp": "/mcp", "version": version.Version})
 	})
 	fmt.Printf("mvforge MCP (HTTP streamable) en http://localhost%s/mcp\n", addr)
 	return http.ListenAndServe(addr, mux)

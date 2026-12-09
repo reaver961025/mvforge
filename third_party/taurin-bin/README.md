@@ -1,0 +1,46 @@
+# taurin-bin — runtimes vendoreados
+
+Ejecutables precompilados que mvforge instala en los releases. Se buscan aquí
+(`third_party/taurin-bin/<plataforma>/`) o en `$MVFORGE_THIRD_PARTY/taurin-bin/`.
+
+## Contenido
+
+| Plataforma | Archivo | Engine | Origen |
+|---|---|---|---|
+| linux | `taurin` (16 MB) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh` |
+| linux | `taurin-cef` (2.6 MB) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), extraído de `cef-builds.spotifycdn.com` — `scripts/vendor_cef_launchers.sh` |
+| windows | `taurin.exe` (29 MB) + `WebView2Loader.dll` | wry | choonarine/taurin + parches mvforge, cross-compilado con `scripts/build_taurin_windows.sh` |
+| windows | `taurin-cef.exe` (4.6 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable) — `scripts/vendor_cef_launchers.sh` |
+
+## Procedencia y verificación
+
+- **CEF**: sha1 del tarball oficial verificado contra `index.json` de
+  cef-builds (linux: `bb92ffd0…`, windows standard: `b6d85537…`).
+  El lanzador linux (cefsimple) sale del tarball *client* y el de windows
+  (cefclient) del tarball *client* `windows64` — ambos canal stable,
+  CEF 158.0.7+g8900448+chromium-158.0.8127.108.
+- **wry**: se compila desde `third_party/taurin` (upstream
+  `choonarine/taurin` + parches de integración documentados en
+  `third_party/taurin/README-mvforge.md`).
+- Licencias: BSD-3-Clause (taurin), BSD (libavif/CEF/Chromium),
+  LGPL/GPL con excepción (7-Zip).
+
+El script `scripts/vendor_cef_launchers.sh` re-extrae ambos lanzadores desde
+los tarballs oficiales; los recursos Chromium completos (libcef, icudtl.dat,
+*.pak, locales) los aporta la distribución vendorizada en
+`third_party/cef/packages` (ver `third_party/cef/README.md`) y se instalan
+junto al lanzador en cada release (`-runtime cef`).
+
+## Por qué lanzadores oficiales en vez de "taurin-cef" compilado
+
+El runtime CEF de Tauri (`tauri-runtime-cef`) requiere compilar taurin con
+enlaces nativos CEF por plataforma. mvforge no compila nada: usa los
+lanzadores de referencia que publica el propio proyecto CEF (cefsimple en
+linux, cefclient en windows) con los switches necesarios:
+
+    --no-sandbox --allow-universal-access-from-files --url=file://www/index.html
+
+`--allow-universal-access-from-files` reproduce el patrón de RPG Maker MV
+(XHR a `data/*.json` desde `file://`); sin sandbox porque el juego es local.
+La distribución CEF (libcef + recursos) se instala junto al lanzador: el
+release lleva su propio Chromium, sin depender del WebView del sistema.

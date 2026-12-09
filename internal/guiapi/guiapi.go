@@ -4,8 +4,15 @@
 package guiapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/corecheck"
@@ -14,11 +21,8 @@ import (
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
-	"net"
-	"net/http"
-	"os"
-	"path/filepath"
-	"sync"
+
+	"github.com/reaver961025/mvforge/internal/version"
 )
 
 // Job is a running (or finished) build.
@@ -36,6 +40,8 @@ type Server struct {
 	job    *Job
 	subs   map[chan pipeline.Event]bool
 	conseq chan pipeline.Event
+	cancel context.CancelFunc
+	seq    int64
 }
 
 // New creates the API server.
@@ -61,7 +67,7 @@ func (s *Server) fanout() {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"status": "ok"})
+		writeJSON(w, map[string]string{"status": "ok", "version": version.Version})
 	})
 	mux.HandleFunc("GET /api/defaults", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, config.Default())
@@ -69,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/webview", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, webviewcheck.Check())
 	})
+	mux.HandleFunc("POST /api/cancel", s.handleCancel)
 	mux.HandleFunc("POST /api/check", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Path string `json:"path"`
@@ -161,10 +168,16 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, "ya hay un build en curso")
 		return
 	}
-	job := &Job{ID: fmt.Sprintf("job-%d", now()), Running: true}
+	s.seq++
+	job := &Job{ID: fmt.Sprintf("job-%d-%d", now(), s.seq), Running: true}
 	s.job = job
+	// contexto propio del job: r.Context() muere al retornar el handler y
+	// cancelaría el build nada más responder.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
 	s.mu.Unlock()
 	go func() {
+		defer cancel()
 		cfg := CfgFrom(in)
 		platform := in.Platform
 		if platform == "" {
@@ -178,7 +191,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		if out == "" {
 			out = "dist-cli"
 		}
-		res, err := pipeline.Run(r.Context(), pipeline.Options{
+		res, err := pipeline.Run(ctx, pipeline.Options{
 			ProjectPath: in.Project,
 			Cfg:         cfg,
 			Platform:    platform,
@@ -193,14 +206,30 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		})
 		s.mu.Lock()
 		job.Running = false
+		s.cancel = nil
 		if err != nil {
 			job.Error = err.Error()
 		} else {
 			job.Result = res
 		}
 		s.mu.Unlock()
+		pipeline.CleanupStaging(res)
 	}()
 	writeJSON(w, map[string]string{"id": job.ID})
+}
+
+// handleCancel aborts the running build (its pipeline context).
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	cancel := s.cancel
+	running := s.job != nil && s.job.Running
+	s.mu.Unlock()
+	if cancel == nil || !running {
+		httpError(w, http.StatusConflict, "no hay build en curso")
+		return
+	}
+	cancel()
+	writeJSON(w, map[string]string{"status": "cancelling"})
 }
 
 // handleLoc applies a translation catalog to a copy of the project (mirrors

@@ -6,6 +6,42 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+Novedades v0.11.0: **taurin-cef real para Linux y Windows — Chromium embebido sin compilar nada, lanzadores oficiales**.
+- **`-runtime cef` funciona de verdad en ambas plataformas**: los lanzadores
+  son los binarios **oficiales precompilados del proyecto CEF** (canal stable,
+  CEF 158.0.7+g8900448 / Chromium 158.0.8127.108): `cefsimple` (linux, 2.7 MB)
+  y `cefclient` (windows, 4.6 MB), vendorizados como
+  `third_party/taurin-bin/<plat>/taurin-cef[.exe]`. El script
+  `scripts/vendor_cef_launchers.sh` los descarga de cef-builds verificando
+  sha1+tamaño contra `index.json` — no se compila nada en ninguna plataforma.
+  (Los antiguos `build_taurin_cef_*.sh` dependían de una feature
+  `runtime-cef` que no existe en upstream; se eliminaron.)
+- Verificado con sonda bajo Xvfb contra el layout real del release:
+  `--url=file://www/index.html` carga el juego, el XHR a `data/*.json`
+  funciona con `--allow-universal-access-from-files` (el patrón MV), AVIF
+  se decodifica nativo (Chromium) y `localStorage` persiste entre
+  ejecuciones (guardados OK).
+- **Binarios de terceros completos para Windows**: `7zz.exe` (7-Zip 25.01
+  standalone x64) y `avifenc.exe`/`avifdec.exe` (libavif 1.4.2 estático
+  oficial) vendorizados — un build de Windows ya no depende de binarios
+  del sistema.
+- **Bugfixes**: el zip web se crea con ruta absoluta (antes, con `-out`
+  relativo quedaba dentro del staging); la GUI ya no cancela el build al
+  responder el POST (contexto propio del job + botón *Cancelar* real);
+  badge WebView de la GUI lee `avif_supported` (antes `avif_native`,
+  siempre falso); `mvforge install` respeta `-runtime`; doctor honesto
+  sobre cef; lanzadores start.sh/start.bat pasan los switches CEF; el
+  pipeline ya no deja staging basura en /tmp (nuevo
+  `pipeline.CleanupStaging`).
+- **Paridad de interfaces**: MCP añade `mvforge_doctor`,
+  `mvforge_loc_extract`, `mvforge_loc_apply` y `engine` en `mvforge_build`;
+  TUI con runtime wry/cef, formatos por plataforma y log vivo; GUI con
+  versión, cancelar y explicación honesta de cef.
+- **Reorganización**: `internal/version` unifica la versión (CLI/MCP/GUI);
+  `third_party/taurin/README-mvforge.md` documenta el diff exacto contra
+  upstream; `third_party/taurin-bin/README.md` la procedencia de cada
+  binario; LICENSE (MIT) y CI (`ci.yml`) nuevos.
+
 Novedades v0.10.0: **cifrado RPG Maker MV — decrypt/encrypt de assets rpgmvp/rpgmvo/rpgmvm**.
 - `mvforge decrypt -project DIR` y `mvforge encrypt -project DIR` convierten
   en sitio los assets del formato MV (rpgmvp/rpgmvo/rpgmvm) a planos
@@ -63,14 +99,14 @@ dos runtimes listos):
 - **wry** (default): el WebView del sistema — WebView2 (Windows),
   WKWebView (macOS), WebKitGTK (Linux). Es el `taurin` de siempre, con
   libdav1d para el fallback AVIF.
-- **cef**: el release lleva **su propio Chromium** (Tauri 3.0
-  `tauri-runtime-cef`). El binario se compila aparte con
-  `scripts/build_taurin_cef_<plat>.sh` (queda en `taurin-bin/<plat>/taurin-cef`)
-  y la distribución CEF se aporta con `[runtime] cef_dir`
-  (`icudtl.dat`, `libcef.so/libcef.dll`, `chrome_elf.dll`, `*.pak`, `locales/…`).
-  mvforge **valida el bundle** (lista los archivos que faltan) y lo instala
-  junto al lanzador. Elegir cef sin binario/bundle es un **error claro**,
-  nunca un fallback silencioso a wry.
+- **cef**: el release lleva **su propio Chromium** (distribución oficial CEF
+  precompilada; desde v0.11.0 el lanzador también es oficial: cefsimple/
+  cefclient). La distribución se aporta con `[runtime] cef_dir`
+  (`icudtl.dat`, `libcef.so/libcef.dll`, `chrome_elf.dll`, `*.pak`, `locales/…`)
+  o, si no, con la vendorizada en el repo (ver v0.9.0). mvforge **valida el
+  bundle** (lista los archivos que faltan) y lo instala junto al lanzador.
+  Elegir cef sin binario/bundle es un **error claro**, nunca un fallback
+  silencioso a wry.
 - CLI: `mvforge build -runtime wry|cef`; GUI: selector "Runtime de
   escritorio" + campo de distribución CEF; doctor: muestra ambos flavors
   (`wry: …; cef: …`); el resumen TUI/GUI reporta el engine del release.

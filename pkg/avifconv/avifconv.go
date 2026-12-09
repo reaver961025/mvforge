@@ -199,13 +199,13 @@ func tailLines(s string, n int) string {
 
 // Result records one conversion.
 type Result struct {
-	Src, Dst         string
-	OrigBytes        int64
-	NewBytes         int64
-	Subfolder        string // img/<subfolder>/… of Src
-	Quality          int
-	Err              error
-	Duration         time.Duration
+	Src, Dst  string
+	OrigBytes int64
+	NewBytes  int64
+	Subfolder string // img/<subfolder>/… of Src
+	Quality   int
+	Err       error
+	Duration  time.Duration
 }
 
 type job struct {

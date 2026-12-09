@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build (linux, vendored deps)
+        run: go build -mod=vendor ./...
+      - name: Vet
+        run: go vet -mod=vendor ./...
+      - name: Test
+        run: go test -mod=vendor ./... -coverprofile=cover.out
+      - name: Test (race)
+        run: go test -mod=vendor -race -count=1 ./internal/guiapi/ ./pkg/pipeline/
+      - name: Cross-compile windows
+        run: GOOS=windows GOARCH=amd64 go build -mod=vendor ./...
+      - name: Build release binaries (linux)
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o dist/mvforge ./cmd/mvforge
+          CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o dist/mvforge-gui ./cmd/mvforge-gui
+          CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -tags "wails,purego,gtk3" -o dist/mvforge-gui-wails ./cmd/mvforge-gui || true
+      - name: Build release binaries (windows)
+        run: |
+          GOOS=windows CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o dist/mvforge.exe ./cmd/mvforge
+          GOOS=windows CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o dist/mvforge-gui.exe ./cmd/mvforge-gui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: dist/

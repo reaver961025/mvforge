@@ -12,26 +12,31 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
 // Options for the portable bundle.
 type Options struct {
 	// Platform: "linux" or "windows".
 	Platform string
+	// Engine is the runtime flavor ("wry"|"cef"); it decides the installed
+	// executable name and the launcher arguments.
+	Engine string
 	// GameTitle is used for directory/launcher naming.
 	GameTitle string
 	// CompressionLevel 0..9 (9 = maximum).
 	CompressionLevel int
-	// RuntimeExe is the path of the taurin executable to place next to www/.
+	// RuntimeExe is the path of the runtime executable to place next to www/.
 	RuntimeExe string
-	// RuntimeLibDir (optional) holds libdav1d.so.7 etc. for Linux.
+	// RuntimeLibDir (optional) holds libdav1d.so.7 etc. for Linux (wry).
 	RuntimeLibDir string
 	// RuntimeExtras (optional) are files copied alongside the runtime
-	// executable (e.g. WebView2Loader.dll for Windows).
+	// executable (e.g. WebView2Loader.dll for Windows wry).
 	RuntimeExtras []string
 	// RuntimeCefDir (optional) is the CEF distribution (libcef, icudtl.dat,
 	// *.pak, locales/…) installed next to the runtime when the release uses
-	// the cef flavor (Tauri 3.0 tauri-runtime-cef).
+	// the cef engine (official CEF distribution; no compile step).
 	RuntimeCefDir string
 	// Readme/License text files (optional, copied verbatim).
 	ReadmeFile  string
@@ -104,13 +109,22 @@ func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
 	}
 
 	// runtime executable
-	rtName := "taurin"
-	if o.Platform == "windows" {
-		rtName = "taurin.exe"
-	}
+	rtName := taurinrt.ExeNameFor(o.Platform, engineOf(o))
 	dst := filepath.Join(gameDir, rtName)
 	if err := copyFile(o.RuntimeExe, dst, 0o755); err != nil {
 		return "", fmt.Errorf("packager: runtime: %w", err)
+	}
+	// launchers con los argumentos del engine (cef añade --url etc.)
+	if o.Platform == "linux" {
+		sh := filepath.Join(gameDir, "start.sh")
+		if err := os.WriteFile(sh, []byte(launcherScriptLinux(o, rtName)), 0o755); err != nil {
+			return "", err
+		}
+	} else {
+		bat := filepath.Join(gameDir, "start.bat")
+		if err := os.WriteFile(bat, []byte(launcherScriptWindows(o, rtName)), 0o644); err != nil {
+			return "", err
+		}
 	}
 	// runtime libs (libdav1d.so.7 …)
 	if o.Platform == "linux" && o.RuntimeLibDir != "" {
@@ -118,39 +132,21 @@ func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
 			return "", fmt.Errorf("packager: lib: %w", err)
 		}
 	}
-	// distribución CEF junto al runtime (flavor cef)
+	// distribución CEF junto al runtime (engine cef): fusionar el layout
+	// oficial (Release/ + Resources/) en plano junto al lanzador —
+	// cefsimple/cefclient cargan libcef, icudtl.dat y *.pak del directorio
+	// del ejecutable, no de subdirectorios.
 	if o.RuntimeCefDir != "" {
-		if err := copyTree(o.RuntimeCefDir, gameDir); err != nil {
-			return "", fmt.Errorf("packager: bundle CEF: %w", err)
+		for _, src := range taurinrt.CefSourceDirs(o.RuntimeCefDir) {
+			if err := copyTree(src, gameDir); err != nil {
+				return "", fmt.Errorf("packager: bundle CEF (%s): %w", src, err)
+			}
 		}
 	}
 	// archivos extra junto al runtime (WebView2Loader.dll …)
 	for _, extra := range o.RuntimeExtras {
 		if err := copyFile(extra, filepath.Join(gameDir, filepath.Base(extra)), 0o644); err != nil {
 			return "", fmt.Errorf("packager: runtime extra: %w", err)
-		}
-	}
-
-	// launchers
-	if o.Platform == "linux" {
-		sh := filepath.Join(gameDir, "start.sh")
-		if err := os.WriteFile(sh, []byte(`#!/bin/sh
-# Lanzador generado por mvforge — runtime taurin
-cd "$(dirname "$0")"
-exec ./taurin "$@"
-`), 0o755); err != nil {
-			return "", err
-		}
-	} else {
-		bat := filepath.Join(gameDir, "start.bat")
-		if err := os.WriteFile(bat, []byte(`@echo off
-rem Lanzador generado por mvforge - runtime taurin
-setlocal
-cd /d "%~dp0"
-taurin.exe %*
-endlocal
-`), 0o644); err != nil {
-			return "", err
 		}
 	}
 
@@ -215,15 +211,22 @@ func CompressZip(webRoot, outPath string, level int) (string, error) {
 		return "", fmt.Errorf("packager: zip: %s no es una raíz web (falta index.html)", webRoot)
 	}
 	os.Remove(outPath)
-	// "." como entrada + cwd=webRoot ⇒ archivos en la raíz del zip.
-	args := []string{"a", "-tzip", "-mx=" + fmt.Sprint(level), "--", outPath, "."}
+	// "." como entrada + cwd=webRoot ⇒ archivos en la raíz del zip. La
+	// salida se pasa absoluta: el cwd del comando es webRoot, así que una
+	// outPath relativa se crearía dentro del staging en vez de donde el
+	// pipeline la espera.
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return "", err
+	}
+	args := []string{"a", "-tzip", "-mx=" + fmt.Sprint(level), "--", absOut, "."}
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = webRoot
 	out8, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("packager: zip: %w: %s", err, tailN(string(out8), 5))
 	}
-	if _, err := os.Stat(outPath); err != nil {
+	if _, err := os.Stat(absOut); err != nil {
 		return "", err
 	}
 	return outPath, nil
@@ -338,4 +341,24 @@ func tailN(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// engineOf returns the normalized engine of the options (empty → wry).
+func engineOf(o Options) string {
+	if o.Engine == taurinrt.EngineCef {
+		return taurinrt.EngineCef
+	}
+	return taurinrt.EngineWry
+}
+
+// launcherScriptLinux renders start.sh for the release.
+func launcherScriptLinux(o Options, exeFile string) string {
+	rt := taurinrt.Runtime{Platform: "linux", Engine: engineOf(o)}
+	return rt.LauncherScript(exeFile)
+}
+
+// launcherScriptWindows renders start.bat for the release.
+func launcherScriptWindows(o Options, exeFile string) string {
+	rt := taurinrt.Runtime{Platform: "windows", Engine: engineOf(o)}
+	return rt.LauncherScript(exeFile)
 }

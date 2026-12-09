@@ -378,50 +378,45 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		san += "-" + o.Variant
 	}
 	var stagedGame string
-	if rt != nil || true {
-		po := packager.Options{
-			Platform:         o.Platform,
-			GameTitle:        proj.Title,
-			CompressionLevel: o.Cfg.Package.CompressionLevel(),
+	po := packager.Options{
+		Platform:         o.Platform,
+		Engine:           engine,
+		GameTitle:        proj.Title,
+		CompressionLevel: o.Cfg.Package.CompressionLevel(),
+	}
+	if rt != nil {
+		po.RuntimeExe = rt.ExePath()
+		// libdav1d del bundle (solo wry/linux); cef no la necesita
+		if libDir := filepath.Join(rt.Dir, "lib"); libExists(libDir) {
+			po.RuntimeLibDir = libDir
 		}
-		if rt != nil {
-			po.RuntimeExe = rt.ExePath()
-			// libdav1d del bundle (wry); un flavor sin lib/ (cef) se omite
-			if libDir := filepath.Join(rt.Dir, "lib"); libExists(libDir) {
-				po.RuntimeLibDir = libDir
-			}
-			po.RuntimeCefDir = rt.CefDir
-			if o.Platform == "windows" {
-				// WebView2Loader.dll y demás DLLs junto al exe
-				dlls, _ := filepath.Glob(filepath.Join(rt.Dir, "*.dll"))
-				po.RuntimeExtras = dlls
-			}
-		} else {
-			po.RuntimeExe = "" // packager requiere exe; usar un stub vacío no — omitir runtime
+		po.RuntimeCefDir = rt.CefDir
+		if o.Platform == "windows" && engine == taurinrt.EngineWry {
+			// WebView2Loader.dll y demás DLLs junto al exe
+			dlls, _ := filepath.Glob(filepath.Join(rt.Dir, "*.dll"))
+			po.RuntimeExtras = dlls
 		}
-		if po.RuntimeExe == "" {
-			// sin runtime: solo www + launchers no aplican; empaquetamos el juego tal cual
-			stagedGame = staging
-		} else {
-			gd, err := packager.Stage(releaseDir, staging, po)
-			if err != nil {
-				return nil, err
-			}
-			stagedGame = gd
-			res.StagedGame = gd
+		gd, err := packager.Stage(releaseDir, staging, po)
+		if err != nil {
+			return nil, err
 		}
+		stagedGame = gd
+		res.StagedGame = gd
+	} else {
+		// sin runtime: solo se empaqueta el juego (www) tal cual
+		stagedGame = staging
 	}
 
 	meta := installer.Meta{
 		Name:        san,
 		Title:       proj.Title,
 		Version:     "1.0.0",
-		ExeName:     taurinrt.ExeName(o.Platform),
-		Description: proj.Title + " (RPG Maker MV, runtime taurin)",
+		ExeName:     taurinrt.ExeNameFor(o.Platform, engine),
+		Description: proj.Title + " (RPG Maker MV, runtime taurin " + engine + ")",
 	}
 	if o.Variant != "" {
 		meta.Title = proj.Title + " [" + o.Variant + "]"
-		meta.Description = meta.Title + " (RPG Maker MV, runtime taurin)"
+		meta.Description = meta.Title + " (RPG Maker MV, runtime taurin " + engine + ")"
 	}
 
 	if want("portable") {
@@ -521,6 +516,19 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	sort.Slice(res.Artifacts, func(i, j int) bool { return res.Artifacts[i].Kind < res.Artifacts[j].Kind })
 	o.emit("done", "pipeline completado", 1.0)
 	return res, nil
+}
+
+// CleanupStaging removes the working tree of a finished run. Run leaves
+// StagingDir/StagedGame in place because callers legitimately read them
+// (tests, cmd install, MCP/GUI reports); this helper lets long-lived
+// processes drop the scratch tree once they are done with it.
+func CleanupStaging(res *Result) {
+	if res == nil {
+		return
+	}
+	if res.StagingDir != "" {
+		os.RemoveAll(filepath.Dir(res.StagingDir))
+	}
 }
 
 func artifact(kind, path string) Artifact {

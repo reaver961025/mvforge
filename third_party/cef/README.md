@@ -58,6 +58,13 @@ layout oficial (`Release/`, `Resources/`, `include/`, `libcef_dll/`, `cmake/…`
 2. Actualiza `CEF_VERSION` y los dos `*_SHA1` de `scripts/make_cef_packages.sh`.
 3. `scripts/make_cef_packages.sh <linux.tar.bz2> <windows.tar.bz2>`.
 4. Actualiza las constantes `Version`/`ChromiumVersion` de `pkg/cefvendor`.
+5. `scripts/vendor_cef_launchers.sh --force` (los lanzadores cefsimple/
+   cefclient se descargan aparte del canal stable de cef-builds y verifican
+   su sha1 contra `index.json`).
+
+Los lanzadores (`taurin-cef` linux / `taurin-cef.exe` windows) provienen del
+tipo *client* de la misma versión; los recursos Chromium del release salen
+de estos paquetes *minimal*. Ver `third_party/taurin-bin/README.md`.
 
 Comprueba en cada upgrade que el requisito de glibc de `Release/libcef.so`
 sigue siendo ≤ 2.35 (`objdump -T Release/libcef.so | grep GLIBC_`) y que el

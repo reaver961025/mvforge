@@ -125,9 +125,9 @@ func Run(root string, o Options) (*Report, error) {
 		parts = append(parts, "wry: no vendorizado")
 	}
 	if rt, err := taurinrt.FindEngine(o.Platform, taurinrt.EngineCef); err == nil {
-		parts = append(parts, fmt.Sprintf("cef: %s", rt.ExePath()))
+		parts = append(parts, fmt.Sprintf("cef: %s (Chromium embebido, lanzador oficial CEF)", rt.ExePath()))
 	} else {
-		parts = append(parts, "cef: no vendorizado (scripts/build_taurin_cef_<plat>.sh)")
+		parts = append(parts, "cef: no vendorizado (third_party/taurin-bin/<plat>/taurin-cef)")
 	}
 	if st := cefvendor.Status(o.Platform); st != "" {
 		parts = append(parts, "CEF "+st)

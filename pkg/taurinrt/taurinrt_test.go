@@ -42,6 +42,18 @@ func mkCefBundle(t *testing.T, platform string) string {
 	return dir
 }
 
+// searchWithBinariesAbsent points MVFORGE_THIRD_PARTY at an empty tree so
+// the vendored repo binaries are invisible; it returns the previous value.
+func searchWithBinariesAbsent(t *testing.T) string {
+	t.Helper()
+	prev, had := os.LookupEnv("MVFORGE_THIRD_PARTY")
+	t.Setenv("MVFORGE_THIRD_PARTY", t.TempDir())
+	if !had {
+		return ""
+	}
+	return prev
+}
+
 func TestFindEngineWryAndCef(t *testing.T) {
 	// wry: compat con Find original
 	mkThirdParty(t, "linux", EngineWry)
@@ -49,11 +61,14 @@ func TestFindEngineWryAndCef(t *testing.T) {
 	if err != nil || rt.Engine != EngineWry || filepath.Base(rt.ExePath()) != "taurin" {
 		t.Errorf("Find wry = %v, %v", rt, err)
 	}
-	// cef sin binario → error explícito con instrucción
+	// cef sin binario → ErrNotFound (ambos flavors se vendorizan hoy: el
+	// mensaje apunta a los releases del repo)
+	saved := searchWithBinariesAbsent(t)
 	_, err = FindEngine("linux", EngineCef)
-	if err == nil || !strings.Contains(err.Error(), "build_taurin_cef") {
+	if err == nil || !strings.Contains(err.Error(), "taurin-bin") {
 		t.Errorf("cef sin binario: err = %v", err)
 	}
+	t.Setenv("MVFORGE_THIRD_PARTY", saved)
 	// cef con binario coexistiendo con wry
 	mkThirdParty(t, "linux", EngineWry, EngineCef)
 	rt, err = FindEngine("linux", EngineCef)
