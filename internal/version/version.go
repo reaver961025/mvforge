@@ -3,7 +3,7 @@
 package version
 
 // Version is the current mvforge release.
-const Version = "0.11.1"
+const Version = "0.11.2"
 
 // UserAgent returns the identification string for the MCP server.
 func UserAgent() string { return "mvforge/" + Version }

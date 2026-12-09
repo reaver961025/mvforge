@@ -223,7 +223,7 @@ type job struct {
 // and returns the quality to use. Existing .avif files are skipped (reported
 // with no error). Conversion runs with parallelism workers; origDelete
 // controls whether the source PNG/JPG is removed after success.
-func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int, qualityFor func(rel string) int, origDelete bool) ([]Result, error) {
+func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int, effort int, qualityFor func(rel string) int, origDelete bool) ([]Result, error) {
 	if parallelism < 1 {
 		parallelism = runtime.NumCPU()
 	}
@@ -252,7 +252,7 @@ func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				results[j.idx] = b.convertOne(ctx, imgDir, j.path, qualityFor, origDelete)
+				results[j.idx] = b.convertOne(ctx, imgDir, j.path, effort, qualityFor, origDelete)
 			}
 		}()
 	}
@@ -264,7 +264,7 @@ func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int
 	return results, nil
 }
 
-func (b *Binary) convertOne(ctx context.Context, imgDir, p string, qualityFor func(rel string) int, origDelete bool) Result {
+func (b *Binary) convertOne(ctx context.Context, imgDir, p string, effort int, qualityFor func(rel string) int, origDelete bool) Result {
 	rel, _ := filepath.Rel(imgDir, p)
 	dst := strings.TrimSuffix(p, filepath.Ext(p)) + ".avif"
 	r := Result{Src: p, Dst: dst, Subfolder: subfolder(rel), Quality: qualityFor(filepath.ToSlash(rel))}
@@ -278,7 +278,7 @@ func (b *Binary) convertOne(ctx context.Context, imgDir, p string, qualityFor fu
 		return r
 	}
 	t0 := time.Now()
-	if err := b.Convert(ctx, p, dst, Options{Quality: r.Quality}); err != nil {
+	if err := b.Convert(ctx, p, dst, Options{Quality: r.Quality, Effort: effort}); err != nil {
 		r.Err = err
 	} else {
 		if st, err := os.Stat(dst); err == nil {

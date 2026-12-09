@@ -83,7 +83,7 @@ func TestConvertTreePerFolderQualityAndDelete(t *testing.T) {
 	b := fakeAvifenc(t)
 	m := fixture.New(t.TempDir())
 	img := filepath.Join(m.Root, "img")
-	res, err := b.ConvertTree(context.Background(), img, 2, func(rel string) int {
+	res, err := b.ConvertTree(context.Background(), img, 2, 4, func(rel string) int {
 		if strings.HasPrefix(rel, "pictures/") {
 			return 75
 		}
@@ -113,7 +113,7 @@ func TestConvertTreePerFolderQualityAndDelete(t *testing.T) {
 		}
 	}
 	// second run: everything already converted, no errors, originals gone
-	res2, err := b.ConvertTree(context.Background(), img, 2, func(string) int { return 100 }, false)
+	res2, err := b.ConvertTree(context.Background(), img, 2, 4, func(string) int { return 100 }, false)
 	if err != nil {
 		t.Fatal(err)
 	}

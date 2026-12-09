@@ -210,7 +210,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		results, err := bin.ConvertTree(ctx, filepath.Join(staging, "img"), o.Parallelism,
+		results, err := bin.ConvertTree(ctx, filepath.Join(staging, "img"), o.Parallelism, o.Cfg.Avif.Effort,
 			func(rel string) int { return o.Cfg.Avif.QualityForPath(rel) }, true)
 		if err != nil {
 			return nil, err

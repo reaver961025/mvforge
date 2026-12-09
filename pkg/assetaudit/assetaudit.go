@@ -208,9 +208,23 @@ func matchNames(corpus string, names map[string][]string) map[string]bool {
 }
 
 // matchLiterals runs the (possibly huge) literal alternation over corpus.
+// Go RE2 alternation is leftmost-FIRST: at a given position the FIRST
+// alternative that matches wins, so a short name sorted before a longer
+// one would swallow its occurrence ("battle" eating "battle1") and mark
+// the longer asset unused. Sorting longest-first makes the longest literal
+// win; occurrences still overlapped by an even longer literal are then
+// recovered with direct per-name Contains.
 func matchLiterals(lowerCorpus string, list []string, lowerOf map[string]string) map[string]bool {
+	sorted := make([]string, len(list))
+	copy(sorted, list)
+	sort.Slice(sorted, func(i, j int) bool {
+		if len(sorted[i]) != len(sorted[j]) {
+			return len(sorted[i]) > len(sorted[j])
+		}
+		return sorted[i] < sorted[j]
+	})
 	var sb strings.Builder
-	for i, n := range list {
+	for i, n := range sorted {
 		if i > 0 {
 			sb.WriteString("|")
 		}
@@ -220,7 +234,7 @@ func matchLiterals(lowerCorpus string, list []string, lowerOf map[string]string)
 	if err != nil {
 		// fallback: one-by-one Contains (slow but correct)
 		used := map[string]bool{}
-		for _, n := range list {
+		for _, n := range sorted {
 			if strings.Contains(lowerCorpus, n) {
 				used[lowerOf[n]] = true
 			}
@@ -231,6 +245,13 @@ func matchLiterals(lowerCorpus string, list []string, lowerOf map[string]string)
 	for _, m := range re.FindAllString(lowerCorpus, -1) {
 		if n, ok := lowerOf[m]; ok {
 			used[n] = true
+		}
+	}
+	// recovery: every occurrence of a name can be overlapped by a strictly
+	// longer literal; verify the remaining ones with direct Contains
+	for _, n := range sorted {
+		if orig := lowerOf[n]; !used[orig] && strings.Contains(lowerCorpus, n) {
+			used[orig] = true
 		}
 	}
 	return used

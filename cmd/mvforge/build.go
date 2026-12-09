@@ -169,7 +169,7 @@ func cmdConvert(args []string) {
 	if err := loc.CopyTree(filepath.Join(proj.Root, "img"), staging); err != nil {
 		fatal("convert: %v", err)
 	}
-	res, err := bin.ConvertTree(context.Background(), staging, 0,
+	res, err := bin.ConvertTree(context.Background(), staging, 0, cfg.Avif.Effort,
 		func(rel string) int { return cfg.Avif.QualityForPath(rel) }, false)
 	if err != nil {
 		fatal("%v", err)

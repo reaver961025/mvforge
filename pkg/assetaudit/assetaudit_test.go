@@ -131,3 +131,36 @@ func TestCaseInsensitiveReference(t *testing.T) {
 		}
 	}
 }
+
+// Regresión: la alternación de RE2 es leftmost-first y un nombre corto
+// ordenado antes que uno largo se tragaba la ocurrencia del largo
+// ("battle" comiéndose "battle1") y el asset largo se podaba pese a estar
+// referenciado (Battle1 en System.json de un proyecto real). Lo largo debe
+// ganar en cada posición; la recursión corta sigue siendo candidata.
+func TestShortNameMustNotSwallowLongerReference(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	for _, name := range []string{"battle", "battle1"} {
+		p := filepath.Join(m.Root, "audio", "bgm", name+".ogg")
+		if err := os.WriteFile(p, []byte("ogg"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// solo battle1 está referenciado (battle nunca aparece en el corpus)
+	p := filepath.Join(m.Root, "js", "plugins", "SomePlugin.js")
+	if err := os.WriteFile(p, []byte(`AudioManager.playBgm({name:"Battle1"});`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := assetaudit.Audit(m.Root, assetaudit.Options{KeepSystemImg: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// battle1 debe conservarse; battle puede salir como candidato, pero el
+	// modelo de seguridad substring-based también lo da por usado si su
+	// nombre aparece dentro de otro ("battle" ⊂ "battle1"): ambos casos son
+	// válidos, lo que NO puede pasar es podar battle1.
+	for _, c := range rep.Candidates {
+		if strings.HasSuffix(c, "audio/bgm/battle1.ogg") {
+			t.Error("battle1.ogg podado pese a estar referenciado (swallow de alternación)")
+		}
+	}
+}
