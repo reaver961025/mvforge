@@ -11,9 +11,9 @@ Novedades v0.11.0: **taurin-cef real para Linux y Windows — Chromium embebido 
   son los binarios **oficiales precompilados del proyecto CEF** (canal stable,
   CEF 158.0.7+g8900448 / Chromium 158.0.8127.108): `cefsimple` (linux, 2.7 MB)
   y `cefclient` (windows, 4.6 MB), vendorizados como
-  `third_party/taurin-bin/<plat>/taurin-cef[.exe]`. El script
-  `scripts/vendor_cef_launchers.sh` los descarga de cef-builds verificando
-  sha1+tamaño contra `index.json` — no se compila nada en ninguna plataforma.
+  `third_party/taurin-bin/<plat>/taurin-cef[.exe]` — **ya vienen dentro del
+  repo y dentro de cada release de GitHub**, listos para usar sin compilar
+  ni descargar nada.
   (Los antiguos `build_taurin_cef_*.sh` dependían de una feature
   `runtime-cef` que no existe en upstream; se eliminaron.)
 - Verificado con sonda bajo Xvfb contra el layout real del release:

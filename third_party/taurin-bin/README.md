@@ -8,9 +8,9 @@ Ejecutables precompilados que mvforge instala en los releases. Se buscan aquí
 | Plataforma | Archivo | Engine | Origen |
 |---|---|---|---|
 | linux | `taurin` (16 MB) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh` |
-| linux | `taurin-cef` (2.6 MB) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), extraído de `cef-builds.spotifycdn.com` — `scripts/vendor_cef_launchers.sh` |
+| linux | `taurin-cef` (2.6 MB) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), vendorizado tal cual en el repo |
 | windows | `taurin.exe` (29 MB) + `WebView2Loader.dll` | wry | choonarine/taurin + parches mvforge, cross-compilado con `scripts/build_taurin_windows.sh` |
-| windows | `taurin-cef.exe` (4.6 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable) — `scripts/vendor_cef_launchers.sh` |
+| windows | `taurin-cef.exe` (4.6 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable), vendorizado tal cual en el repo |
 
 ## Procedencia y verificación
 
@@ -25,9 +25,9 @@ Ejecutables precompilados que mvforge instala en los releases. Se buscan aquí
 - Licencias: BSD-3-Clause (taurin), BSD (libavif/CEF/Chromium),
   LGPL/GPL con excepción (7-Zip).
 
-El script `scripts/vendor_cef_launchers.sh` re-extrae ambos lanzadores desde
-los tarballs oficiales; los recursos Chromium completos (libcef, icudtl.dat,
-*.pak, locales) los aporta la distribución vendorizada en
+Ambos lanzadores van vendorizados en el repo — no hay nada que descargar ni
+compilar. Los recursos Chromium completos (libcef, icudtl.dat, *.pak,
+locales) los aporta la distribución vendorizada en
 `third_party/cef/packages` (ver `third_party/cef/README.md`) y se instalan
 junto al lanzador en cada release (`-runtime cef`).
 

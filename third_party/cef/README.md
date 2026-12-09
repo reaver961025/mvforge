@@ -58,9 +58,10 @@ layout oficial (`Release/`, `Resources/`, `include/`, `libcef_dll/`, `cmake/…`
 2. Actualiza `CEF_VERSION` y los dos `*_SHA1` de `scripts/make_cef_packages.sh`.
 3. `scripts/make_cef_packages.sh <linux.tar.bz2> <windows.tar.bz2>`.
 4. Actualiza las constantes `Version`/`ChromiumVersion` de `pkg/cefvendor`.
-5. `scripts/vendor_cef_launchers.sh --force` (los lanzadores cefsimple/
-   cefclient se descargan aparte del canal stable de cef-builds y verifican
-   su sha1 contra `index.json`).
+5. Copia los lanzadores nuevos (`cefsimple` linux / `cefclient.exe`
+   windows) del tarball *client* de la misma versión a
+   `third_party/taurin-bin/<plat>/taurin-cef[.exe]` (van vendorizados en el
+   repo, no hay script de descarga).
 
 Los lanzadores (`taurin-cef` linux / `taurin-cef.exe` windows) provienen del
 tipo *client* de la misma versión; los recursos Chromium del release salen
