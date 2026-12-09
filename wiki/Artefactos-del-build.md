@@ -93,6 +93,12 @@ DIR` para instalar el juego directamente en tu equipo durante el desarrollo.
 La reducción viene de la suma de: AVIF (img −79% medido en Claire's Quest),
 poda (−658 MB de RTP de audio sin usar en ese mismo juego), Opus 96k y
 compresión LZMA2/squashfs-xz. La contrapartida: los builds tardan (la
-conversión AVIF con effort alto es CPU-intensiva); usa `-level 0-3` o
-`compression = "fast"` para iterar rápido y guarda el `max` para el release
+conversión AVIF con effort alto es CPU-intensiva); usa `-preset fast`
+para iterar rápido y guarda el `max` para el release
+
+Además, desde v0.12 los builds repetidos y las variantes de idioma no
+re-codifican nada: las conversiones AVIF/Opus se cachean en
+`<proyecto>/.mvforge-cache` (clave = hash del archivo + calidad + effort +
+versión de avifenc) y el caché se reutiliza entre builds. Solo el primer
+build paga el coste de codificar.
 final.

@@ -66,9 +66,13 @@ mvforge usa TOML (opcional). Defaults incorporados:
 [avif]
 enabled = true
 default_quality = 100   # 0-100
-effort = 4              # 0 lento/mejor … 10 rápido
 [avif.folders]          # calidad por subcarpeta de img/
 pictures = 75
+
+[conversions]           # control fino de la compresión AVIF y el caché
+preset = "balanced"     # balanced (default) | fast | max
+effort = -1             # -1 = sigue al preset; 0 lento/mejor … 10 rápido
+cache = true            # conversiones persistentes entre builds/variants
 
 [prune]
 enabled = true
@@ -85,6 +89,14 @@ formats = ["portable"]
 
 La calidad se mapea a cuantizadores AV1 (100 ≈ sin pérdida visible).
 Chroma: 4:4:4 para calidad ≥90, 4:2:0 por debajo.
+
+Presets de compresión (avifenc -s): balanced = effort 5 (ratio/tiempo
+equilibrados, default), fast = 8, max = 2. El effort explícito (config o
+CLI -effort) gana al preset. El caché de conversiones vive en
+<proyecto>/.mvforge-cache: la clave mezcla hash del archivo + calidad +
+effort + versión de avifenc — cambiar un parámetro re-codifica (nunca
+reusa una conversión con otros ajustes) y los builds repetidos o las
+variantes de idioma reutilizan todo.
 `
 
 const skillTroubleshooting = `# Skill: diagnóstico

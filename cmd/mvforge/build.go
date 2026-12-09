@@ -12,6 +12,7 @@ import (
 
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
+	"github.com/reaver961025/mvforge/pkg/convcache"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/packager"
@@ -84,10 +85,17 @@ func printSummary(res *pipeline.Result) {
 		printf("loc: %s", res.Loc.Summary())
 	}
 	if res.Avif != nil {
-		printf("avif: %d convertidas, %d fallos, %.1f MB → %.1f MB en %s",
-			res.Avif.Converted, res.Avif.Failed,
-			float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576,
-			res.Avif.Duration.Round(time.Millisecond))
+		if res.Avif.CacheHits > 0 {
+			printf("avif: %d convertidas (%d desde caché), %d fallos, %.1f MB → %.1f MB en %s",
+				res.Avif.Converted, res.Avif.CacheHits, res.Avif.Failed,
+				float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576,
+				res.Avif.Duration.Round(time.Millisecond))
+		} else {
+			printf("avif: %d convertidas, %d fallos, %.1f MB → %.1f MB en %s",
+				res.Avif.Converted, res.Avif.Failed,
+				float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576,
+				res.Avif.Duration.Round(time.Millisecond))
+		}
 		qualities := make([]string, 0, len(res.Avif.Quality))
 		for k, v := range res.Avif.Quality {
 			qualities = append(qualities, fmt.Sprintf("%s=%d", k, v))
@@ -102,8 +110,13 @@ func printSummary(res *pipeline.Result) {
 		printf("poda: %s", res.Prune.Summary())
 	}
 	if res.Audio != nil {
-		printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
-			res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576)
+		if res.Audio.CacheHits > 0 {
+			printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB, %d desde caché)",
+				res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576, res.Audio.CacheHits)
+		} else {
+			printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
+				res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576)
+		}
 	}
 	printf("errorlog: %v", res.ErrLog)
 	if res.Webview != nil {
@@ -124,7 +137,7 @@ func cmdAudio(args []string) {
 	}
 	printf("codificador: %s", enc.Name())
 	printf("dry-run: los originales del proyecto quedan intactos (usa 'build' para aplicar sobre el release)")
-	res, err := enc.ConvertTree(context.Background(), filepath.Join(proj.Root, "audio"), 0, true)
+	res, err := enc.ConvertTree(context.Background(), filepath.Join(proj.Root, "audio"), 0, true, nil)
 	if err != nil {
 		fatal("audio: %v", err)
 	}
@@ -169,12 +182,18 @@ func cmdConvert(args []string) {
 	if err := loc.CopyTree(filepath.Join(proj.Root, "img"), staging); err != nil {
 		fatal("convert: %v", err)
 	}
+	// caché de conversiones: 'convert' también alimenta/reusa el mismo
+	// caché que 'build' (mismo proyecto, mismos parámetros)
+	var cache *convcache.Cache
+	if c2, err := convcache.Open(proj.Root); err == nil {
+		cache = c2
+	}
 	res, err := bin.ConvertTree(context.Background(), staging, 0, cfg.Avif.Effort,
-		func(rel string) int { return cfg.Avif.QualityForPath(rel) }, false)
+		func(rel string) int { return cfg.Avif.QualityForPath(rel) }, false, cache)
 	if err != nil {
 		fatal("%v", err)
 	}
-	var conv, fail int
+	var conv, fail, hits int
 	var orig, av int64
 	for _, r := range res {
 		if r.Err != nil {
@@ -185,9 +204,12 @@ func cmdConvert(args []string) {
 		conv++
 		orig += r.OrigBytes
 		av += r.NewBytes
+		if r.CacheHit {
+			hits++
+		}
 	}
-	printf("convertidas: %d (fallos %d) — %.1f MB → %.1f MB (dry: originales intactos, resultado en %s)",
-		conv, fail, float64(orig)/1048576, float64(av)/1048576, work)
+	printf("convertidas: %d (fallos %d, %d desde caché) — %.1f MB → %.1f MB (dry: originales intactos, resultado en %s)",
+		conv, fail, hits, float64(orig)/1048576, float64(av)/1048576, work)
 }
 
 func cmdInstall(args []string) {

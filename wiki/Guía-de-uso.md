@@ -119,7 +119,7 @@ mvforge core upgrade -project DIR -from CORE -out copia  # trasplanta core nuevo
 | `install.sh` del juego: `necesitas 7-Zip` | La máquina del jugador no tiene 7zz/7z/7za — instala `p7zip-full` o entrega el AppImage/deb, que no lo necesitan. |
 | AVIF no soportado por el webview | No es bloqueante: el release Linux incluye `libdav1d` y transcodifica AVIF→PNG al vuelo. |
 | WebKitGTK viejo (< 2.40) en la máquina del jugador | Usa `-runtime cef` (Chromium embebido, sin dependencias del sistema) para máxima compatibilidad. |
-| Build lento | La conversión AVIF es CPU-intensiva: baja `effort`/`-level` para iterar, o `compression = "fast"`. |
+| Build lento | La conversión AVIF es CPU-intensiva: usa `-preset fast` para iterar. El **caché de conversiones** (`<proyecto>/.mvforge-cache`, on por defecto) hace que los builds repetidos y las variantes de idioma no re-codifiquen nada; baja también `-level` o `compression = "fast"`. |
 
 Más diagnóstico: `mvforge doctor` y `mvforge patches list`; la skill MCP
 `mvforge://skills/troubleshooting` está pensada para que un agente IA se

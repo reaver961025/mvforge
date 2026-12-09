@@ -4,7 +4,9 @@
 // The vendored bundle carries avifenc plus the shared libraries it needs
 // (built against Ubuntu 22.04 / glibc 2.35 so it runs on any newer distro);
 // on Linux the binary is executed with LD_LIBRARY_PATH pointing at the
-// bundled lib/ directory.
+// bundled lib/ directory. Conversions flow through a persistent cache
+// (pkg/convcache) keyed by source hash + quality + effort + avifenc
+// version, so repeated builds reuse the encoded output.
 package avifconv
 
 import (
@@ -18,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/reaver961025/mvforge/pkg/convcache"
 )
 
 // Binary represents a vendored avifenc installation.
@@ -211,6 +215,7 @@ type Result struct {
 	Quality   int
 	Err       error
 	Duration  time.Duration
+	CacheHit  bool // sirvió el caché de conversiones (no se codificó)
 }
 
 type job struct {
@@ -223,7 +228,20 @@ type job struct {
 // and returns the quality to use. Existing .avif files are skipped (reported
 // with no error). Conversion runs with parallelism workers; origDelete
 // controls whether the source PNG/JPG is removed after success.
-func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int, effort int, qualityFor func(rel string) int, origDelete bool) ([]Result, error) {
+//
+// cache (optional) persiste las conversiones entre builds: un hit copia el
+// .avif anterior sin volver a codificar y CacheHit refleja el ahorro.
+func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int, effort int, qualityFor func(rel string) int, origDelete bool, cache *convcache.Cache) ([]Result, error) {
+	var encVer string
+	if cache != nil {
+		// la versión del codificador entra en la clave: una versión nueva
+		// puede cambiar el bitstream aunque calidad/effort repitan
+		if v, err := b.Version(ctx); err == nil {
+			encVer = v
+		} else {
+			encVer = "unknown"
+		}
+	}
 	if parallelism < 1 {
 		parallelism = runtime.NumCPU()
 	}
@@ -252,7 +270,7 @@ func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				results[j.idx] = b.convertOne(ctx, imgDir, j.path, effort, qualityFor, origDelete)
+				results[j.idx] = b.convertOne(ctx, imgDir, j.path, effort, qualityFor, origDelete, cache, encVer)
 			}
 		}()
 	}
@@ -264,7 +282,7 @@ func (b *Binary) ConvertTree(ctx context.Context, imgDir string, parallelism int
 	return results, nil
 }
 
-func (b *Binary) convertOne(ctx context.Context, imgDir, p string, effort int, qualityFor func(rel string) int, origDelete bool) Result {
+func (b *Binary) convertOne(ctx context.Context, imgDir, p string, effort int, qualityFor func(rel string) int, origDelete bool, cache *convcache.Cache, encVer string) Result {
 	rel, _ := filepath.Rel(imgDir, p)
 	dst := strings.TrimSuffix(p, filepath.Ext(p)) + ".avif"
 	r := Result{Src: p, Dst: dst, Subfolder: subfolder(rel), Quality: qualityFor(filepath.ToSlash(rel))}
@@ -274,22 +292,72 @@ func (b *Binary) convertOne(ctx context.Context, imgDir, p string, effort int, q
 	if _, err := os.Stat(dst); err == nil { // already converted: skip
 		if st, err := os.Stat(dst); err == nil {
 			r.NewBytes = st.Size()
+			r.CacheHit = true // ya convertido en este árbol: no hace falta codificar
 		}
 		return r
 	}
 	t0 := time.Now()
+	// caché de conversiones: la misma imagen+parámetros ya codificada en un
+	// build anterior se copia sin gastar CPU
+	if cache != nil {
+		if srcHash, err := convcache.HashFile(p); err == nil {
+			k := convcache.Key{Kind: "avif", SrcHash: srcHash,
+				Params: fmt.Sprintf("q=%d;e=%d", r.Quality, effort), Encoder: encVer}
+			if hit, _ := cache.Get(k); hit != "" {
+				if err := copyFileTo(hit, dst); err == nil {
+					if st, err := os.Stat(dst); err == nil {
+						r.NewBytes = st.Size()
+					}
+					r.CacheHit = true
+					if origDelete {
+						os.Remove(p)
+					}
+					r.Duration = time.Since(t0)
+					return r
+				}
+			}
+		}
+	}
 	if err := b.Convert(ctx, p, dst, Options{Quality: r.Quality, Effort: effort}); err != nil {
 		r.Err = err
-	} else {
-		if st, err := os.Stat(dst); err == nil {
-			r.NewBytes = st.Size()
+		return r
+	}
+	if st, err := os.Stat(dst); err == nil {
+		r.NewBytes = st.Size()
+	}
+	// alimentar el caché solo con conversiones nuevas (hit fallido = no
+	// ensuciar)
+	if cache != nil && !r.CacheHit {
+		if srcHash, err := convcache.HashFile(p); err == nil {
+			k := convcache.Key{Kind: "avif", SrcHash: srcHash,
+				Params: fmt.Sprintf("q=%d;e=%d", r.Quality, effort), Encoder: encVer}
+			_ = cache.Put(k, dst, p) // fallo de caché no rompe el build
 		}
-		if origDelete {
-			os.Remove(p)
-		}
+	}
+	if origDelete {
+		os.Remove(p)
 	}
 	r.Duration = time.Since(t0)
 	return r
+}
+
+// copyFileTo copia src a dst con permisos 0644 (dst recién creado).
+func copyFileTo(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = out.ReadFrom(in)
+	return err
 }
 
 func subfolder(rel string) string {
@@ -300,13 +368,4 @@ func subfolder(rel string) string {
 		return rel[:i]
 	}
 	return ""
-}
-
-func indexOf(list []string, v string) int {
-	for i, s := range list {
-		if s == v {
-			return i
-		}
-	}
-	return -1
 }

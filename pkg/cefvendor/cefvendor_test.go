@@ -82,8 +82,8 @@ func TestEnsureExtractsVendorChunks(t *testing.T) {
 			t.Errorf("falta %s tras la extracción", f)
 		}
 	}
-	if got := markerVersion(dir); got != c.Version {
-		t.Errorf("marker = %q, want %q", got, c.Version)
+	if got := markerVersion(dir); got != c.Version+"\n"+c.sum() {
+		t.Errorf("marker = %q, want %q", got, c.Version+"\n"+c.sum())
 	}
 	// segunda Ensure reutiliza el caché (mismo dir, sin reextraer)
 	dir2, err := Ensure("linux", nil)
@@ -170,5 +170,43 @@ func TestPackageBaseNames(t *testing.T) {
 	}
 	if !strings.Contains(ChromiumVersion, ".") || !strings.Contains(Version, "chromium-") {
 		t.Error("constantes de versión")
+	}
+}
+
+// TestEnsureReextractsOnRegeneratedTarball: mismo nombre de paquete pero
+// contenido regenerado (p.ej. make_cef_packages.sh re-optimizado) → el
+// caché viejo no se reutiliza: Ensure re-extrae. Es el caso de usuarios
+// con el caché del tarball sin strip (1.4 GB extraídos).
+func TestEnsureReextractsOnRegeneratedTarball(t *testing.T) {
+	dir := fixtureChunks(t, false)
+	d1, err := Ensure("linux", nil)
+	if err != nil {
+		t.Fatalf("primera Ensure: %v", err)
+	}
+	// regenerar el tarball: mismo base, contenido diferente (otro paquete
+	// .pak dentro → sha256 distinto en SHA256SUMS)
+	pkg := filepath.Join(dir, "cef", "packages")
+	base := "cef_binary_9.9.9+gtest+chromium-99.0.9999.0_linux64_minimal.tar.bz2"
+	raw2 := append([]byte("otro-contenido-distinto"), 0, 1, 2, 3)
+	half := len(raw2) / 2
+	os.WriteFile(filepath.Join(pkg, base+".part00"), raw2[:half], 0o644)
+	os.WriteFile(filepath.Join(pkg, base+".part01"), raw2[half:], 0o644)
+	sum := sha256.Sum256(raw2)
+	os.WriteFile(filepath.Join(pkg, "SHA256SUMS"),
+		[]byte(hex.EncodeToString(sum[:])+"  "+base+"\n"), 0o644)
+	// el marker del caché viejo ya no corresponde al sha nuevo
+	c, err := FindChunks("linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if markerVersion(d1) == c.sum() {
+		t.Fatalf("el marker viejo (%q) no debía coincidir con el sha nuevo (%q)", markerVersion(d1), c.sum())
+	}
+	// Ensure detecta el desajuste y re-extrae (el fixture nuevo no es un
+	// tarball CEF válido, así que esperamos el error de validación — la
+	// señal clave es que NO devuelve el caché viejo sin más)
+	_, err = Ensure("linux", nil)
+	if err == nil {
+		t.Fatal("Ensure debía fallar al re-extraer el fixture corrupto (no debía devolver el caché viejo)")
 	}
 }

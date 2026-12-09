@@ -11,18 +11,26 @@ Flags comunes a casi todos los subcomandos:
 | `-runtime` | config (`wry`) | `wry` (WebView del sistema) \| `cef` (Chromium embebido, binarios oficiales CEF vendorizados). |
 | `-out` | `dist-cli` | Directorio de salida. |
 | `-level` | 9 | Compresión 7z 0..9 (0=store, 1-3=fast, 4-5=normal, 6-9=max). |
+| `-preset` | `balanced` | Preset de compresión AVIF: `balanced` \| `fast` \| `max` (balanceado por defecto: buen ratio a velocidad usable). |
+| `-effort` | preset | Effort AVIF 0..10 fino (0 lento/mejor, 10 rápido; gana sobre el preset). |
+| `-cache` | `on` | Caché de conversiones `on` \| `off`: persiste AVIF/Opus en `<proyecto>/.mvforge-cache` para reutilizarlas entre builds y variantes. |
 
 ## build
 
 ```sh
 mvforge build -project DIR [-formats portable,web,sfx,deb,appimage,all] \
-  [-platform linux|windows] [-runtime wry|cef] [-variants es,en] [-out DIR] [-level 0-9]
+  [-platform linux|windows] [-runtime wry|cef] [-variants es,en] [-out DIR] [-level 0-9] \
+  [-preset balanced|fast|max] [-effort 0-10] [-cache on|off]
 ```
 
 Ejecuta el pipeline completo (ver [artefactos.md](artefactos.md) para la salida).
 Con `-variants es,en` se genera además un set de artefactos con sufijo por cada
 idioma usando `loc/<lang>.csv` (el paquete base no se toca y cada variante
-conserva su propio `install-<lang>.sh`).
+conserva su propio `install-<lang>.sh`). Las conversiones AVIF/Opus se
+cachean en `<proyecto>/.mvforge-cache`: builds repetidos y variantes de
+idioma reutilizan las conversiones anteriores (la clave mezcla hash del
+archivo + calidad + effort + versión de avifenc, así que cambiar un
+parámetro re-codifica y nunca se reusa una conversión con otros ajustes).
 
 ## doctor / check
 
@@ -124,9 +132,13 @@ Ver [interfaces.md](interfaces.md).
 ```toml
 [avif]
 default_quality = 100
-effort = 4
 [avif.folders]        # calidad por subcarpeta de img/
 pictures = 75
+
+[conversions]         # control fino de la compresión AVIF y el caché
+preset = "balanced"   # balanced (default) | fast | max
+effort = -1           # -1 = sigue al preset; 0 lento/mejor … 10 rápido
+cache = true          # conversiones persistentes entre builds/variants
 
 [audio]
 enabled = true        # WAV → OGG Opus 96k

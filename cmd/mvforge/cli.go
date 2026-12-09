@@ -114,12 +114,13 @@ func main() {
 
 type common struct {
 	project, cfgPath, platform, formats, out, variants, runtime string
-	level                                                       int
+	level, effort                                               int
+	preset, cache                                               string
 }
 
 func parseCommon(args []string, withFormats, withVariants bool) common {
 	fs := flag.NewFlagSet(cmd(), flag.ExitOnError)
-	c := common{platform: "linux", formats: "portable", out: "dist-cli", level: -1}
+	c := common{platform: "linux", formats: "portable", out: "dist-cli", level: -1, effort: -1, cache: ""}
 	fs.StringVar(&c.project, "project", "", "ruta del proyecto MV")
 	fs.StringVar(&c.cfgPath, "config", "", "ruta a mvforge.toml")
 	fs.StringVar(&c.platform, "platform", c.platform, "linux|windows")
@@ -132,6 +133,9 @@ func parseCommon(args []string, withFormats, withVariants bool) common {
 	}
 	fs.StringVar(&c.out, "out", c.out, "directorio de salida")
 	fs.IntVar(&c.level, "level", c.level, "nivel de compresión 7z (0..9)")
+	fs.IntVar(&c.effort, "effort", c.effort, "effort AVIF 0..10 (0 lento/mejor, 10 rápido; default: preset)")
+	fs.StringVar(&c.preset, "preset", "", "preset de compresión AVIF: balanced|fast|max (default: balanced)")
+	fs.StringVar(&c.cache, "cache", "", "caché de conversiones: on|off (default: on; lo usa build y variants)")
 	fs.Parse(args)
 	return c
 }
@@ -171,6 +175,33 @@ func loadCfg(c common) config.Config {
 		default:
 			cfg.Package.Compression = "max"
 		}
+	}
+	// control fino de la compresión AVIF: -effort pina el effort numérico,
+	// -preset selecciona el perfil; ambos mandan sobre la config (y el
+	// effort explícito gana al preset)
+	switch c.preset {
+	case "":
+	case config.PresetBalanced, config.PresetFast, config.PresetMax:
+		cfg.Conversions.Preset = c.preset
+		cfg.Conversions.Effort = -1 // el preset decide
+		cfg.Avif.Effort = config.PresetEffort(c.preset)
+	default:
+		fatal("preset %q desconocido (usa balanced|fast|max)", c.preset)
+	}
+	if c.effort >= 0 && c.effort <= 10 {
+		cfg.Conversions.Effort = c.effort
+		cfg.Avif.Effort = c.effort
+	} else if c.effort > 10 || c.effort < -1 {
+		fatal("-effort debe ser 0..10 (o -1 = preset)")
+	}
+	switch c.cache {
+	case "":
+	case "on", "true":
+		cfg.Conversions.Cache = true
+	case "off", "false":
+		cfg.Conversions.Cache = false
+	default:
+		fatal("-cache debe ser on|off")
 	}
 	return cfg
 }
