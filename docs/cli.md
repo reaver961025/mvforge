@@ -1,0 +1,145 @@
+# Referencia CLI
+
+Obtenla en cualquier momento con `mvforge` (sin subcomando) o `mvforge build -h`.
+Flags comunes a casi todos los subcomandos:
+
+| Flag | Default | Significado |
+| --- | --- | --- |
+| `-project` | — | Ruta raíz del proyecto RPG Maker MV (carpeta con `index.html`, `js/`, `data/`, `img/`; detecta también la variante con `www/`). Obligatorio en casi todo. |
+| `-config` | incorporados | Ruta a un `mvforge.toml` opcional. |
+| `-platform` | `linux` | `linux` \| `windows` (el build de Windows se puede hacer cross desde Linux). |
+| `-runtime` | config (`wry`) | `wry` (WebView del sistema) \| `cef` (Chromium embebido, binarios oficiales CEF vendorizados). |
+| `-out` | `dist-cli` | Directorio de salida. |
+| `-level` | 9 | Compresión 7z 0..9 (0=store, 1-3=fast, 4-5=normal, 6-9=max). |
+
+## build
+
+```sh
+mvforge build -project DIR [-formats portable,web,sfx,deb,appimage,all] \
+  [-platform linux|windows] [-runtime wry|cef] [-variants es,en] [-out DIR] [-level 0-9]
+```
+
+Ejecuta el pipeline completo (ver [artefactos.md](artefactos.md) para la salida).
+Con `-variants es,en` se genera además un set de artefactos con sufijo por cada
+idioma usando `loc/<lang>.csv` (el paquete base no se toca y cada variante
+conserva su propio `install-<lang>.sh`).
+
+## doctor / check
+
+```sh
+mvforge doctor -project DIR [-platform linux|windows]
+```
+
+**Solo lectura**: nunca modifica el proyecto. Reporta:
+
+- Integridad del núcleo (los 8 archivos del CoreScript; oficial vs RPG-MV-Ace).
+- Versión del core (`RPGMAKER_VERSION`, pixi) vía `corecheck`.
+- Plugins declarados en `plugins.js` sin archivo correspondiente.
+- WebView del sistema (WebKitGTK/WebView2: versión, obsolescencia mín. 2.40, soporte AVIF) y runtime taurin vendorizado.
+- Tamaños de `img/` y `audio/` por extensión y auditoría de recursos.
+- Candidatos a poda y **referencias rotas** (caras, personajes, parallaxes, títulos, imágenes de eventos, audio).
+- Veredicto final: `ok` / `avisos` / `problemas`.
+
+## prune
+
+```sh
+mvforge prune -project DIR
+```
+
+Dry-run de la poda: lista qué archivos se eliminarían con la configuración
+actual (`[prune]` del `mvforge.toml`).
+
+## convert / audio
+
+```sh
+mvforge convert -project DIR   # solo imágenes → AVIF (en staging)
+mvforge audio   -project DIR   # solo WAV/M4A → OGG Opus (en staging)
+```
+
+Subconjuntos del pipeline para probar conversiones sin empaquetar. El proyecto
+original no se modifica.
+
+## decrypt / encrypt
+
+```sh
+mvforge decrypt -project DIR [-key HEX] [-remove] [-update-system=false]
+mvforge encrypt -project DIR [-key HEX] [-remove] [-update-system=false]
+```
+
+Convierte los assets del formato cifrado de RPG Maker MV
+(`rpgmvp`/`rpgmvo`/`rpgmvm`) a planos (`png`/`ogg`/`m4a`) y al revés, con la
+clave `encryptionKey` de `data/System.json` (o `-key`). Algoritmo exacto de MV
+1.6.x (cabecera RPGMV de 16 bytes + XOR de los primeros 16 del cuerpo), con
+validación de magia antes de escribir y `-update-system` para dejar
+`hasEncryptedImages`/`hasEncryptedAudio` coherentes. `decrypt` es el paso previo
+natural si tu proyecto viene cifrado y quieres que el build AVIF lo procese.
+
+## loc (localización)
+
+```sh
+mvforge loc extract -project DIR [-out FILE]   # volcar texto traducible a CSV
+mvforge loc apply   -project DIR -loc FILE [-out DIR]  # inyectar traducciones en una copia
+```
+
+El CSV usa IDs estables (JSON-pointer): re-ejecutar `extract` conserva lo ya
+traducido. `apply` trabaja sobre una copia. Traduce la columna `translation` en
+Excel/Sheets y vuelve a aplicar.
+
+## patches / core
+
+```sh
+mvforge patches list                                  # registro de parches disponibles
+mvforge core check -project DIR                       # versiones declaradas por el core
+mvforge core upgrade -project DIR -from CORE [-out DIR]  # trasplantar core actualizado (RPG-MV-Ace, pixi 5/8) a una copia
+```
+
+Parches de motor opt-in del build: `resolution` (escalado dinámico) y `preload`
+(precarga agresiva) — se activan con `patches.enabled` en el `mvforge.toml` o
+desde la GUI/MCP.
+
+## install
+
+```sh
+mvforge install -project DIR [-platform ...] [-runtime ...]
+```
+
+Instala **el juego** directamente en tu equipo (no mvforge): hace staging del
+release y lo copia a `~/.local/opt/<juego>/` con lanzador en `~/.local/bin` y
+entrada `.desktop`. Es el equivalente a ejecutar el `install.sh` generado, pero
+sin pasar por el 7z.
+
+## mcp / mcp-http / tui / version
+
+```sh
+mvforge mcp                     # servidor MCP stdio (agentes IA)
+mvforge mcp-http -addr :3333    # servidor MCP HTTP streamable
+mvforge tui                     # interfaz de terminal interactiva
+mvforge version
+```
+
+Ver [interfaces.md](interfaces.md).
+
+## Configuración opcional (`mvforge.toml`)
+
+```toml
+[avif]
+default_quality = 100
+effort = 4
+[avif.folders]        # calidad por subcarpeta de img/
+pictures = 75
+
+[audio]
+enabled = true        # WAV → OGG Opus 96k
+
+[prune]
+enabled = true
+keep_system_img = true
+keep = []             # globs a conservar, p. ej. "img/ui/**"
+
+[package]
+compression = "max"   # store|fast|normal|max
+
+[runtime]
+engine = "wry"        # wry | cef
+# cef_dir = "/ruta/a/cef-dist"   # si usas cef sin la distribución vendorizada
+```

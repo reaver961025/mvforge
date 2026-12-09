@@ -6,6 +6,63 @@ referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
 
+## Instalación (desde un release de GitHub)
+
+Cada release trae **todo incluido** (binarios + `third_party/` con CEF
+precompilado, 7zz, avifenc, opusenc, runtimes taurin wry/cef, AppImage y
+squashfs): no hay descargas ni compilaciones posteriores.
+
+**Linux** (glibc ≤ 2.34, Ubuntu 22.04+):
+
+```sh
+curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.11.0-linux/mvforge-v0.11.0-linux-amd64.zip
+mkdir -p ~/apps && unzip mvforge-v0.11.0-linux-amd64.zip -d ~/apps/
+chmod +x ~/apps/mvforge/mvforge ~/apps/mvforge/mvforge-gui
+# opcional: enlazar al PATH
+sudo ln -s ~/apps/mvforge/mvforge /usr/local/bin/mvforge
+sudo ln -s ~/apps/mvforge/mvforge-gui /usr/local/bin/mvforge-gui
+# verificar que encuentra los binarios vendorizados
+mvforge doctor -project /ruta/al/juego
+```
+
+**Windows**: descomprimir `mvforge-v0.11.0-windows-amd64.zip` donde quieras y
+ejecutar `mvforge.exe` / `mvforge-gui.exe`. Sin instalación ni permisos.
+
+Importante:
+
+- **Mantén la estructura del zip** (`mvforge` junto a `third_party/`): el
+  binario busca `third_party/` en `./third_party`, junto al ejecutable y hasta
+  dos directorios arriba, o en la ruta de la variable `MVFORGE_THIRD_PARTY`.
+- El `install.sh` que genera cada build (junto al `.7z` Linux) es para el
+  **jugador final** del juego, no para instalar mvforge — ver
+  [docs/guias-de-uso.md](docs/guias-de-uso.md).
+
+## Inicio rápido
+
+```sh
+# 1. Diagnóstico del proyecto (solo lectura: núcleo, webview, poda, refs rotas)
+mvforge doctor -project /ruta/al/juego
+# 2. Release Linux completo
+mvforge build -project /ruta/al/juego -formats portable,web,deb,appimage
+# 3. Release Windows (desde Linux, cross)
+mvforge build -project /ruta/al/juego -platform windows -formats portable,sfx,web -out dist-win
+```
+
+Salida en `dist-cli/`: `Juego.7z` (portable), `Juego-web.zip` (HTML5 para
+itch.io), `Juego-setup.exe` (instalador SFX), `.deb`, `AppImage` e `install.sh`.
+El proyecto original nunca se modifica (todo ocurre en un staging temporal).
+
+Las cuatro interfaces (CLI, `mvforge tui`, `mvforge-gui`, `mvforge mcp`) ejecutan
+el mismo pipeline. Guía completa con flujos y resultado esperado:
+**[docs/guias-de-uso.md](docs/guias-de-uso.md)** · instalación detallada:
+[docs/instalacion.md](docs/instalacion.md) · referencia CLI:
+[docs/cli.md](docs/cli.md) · interfaces TUI/GUI/MCP:
+[docs/interfaces.md](docs/interfaces.md) · artefactos del build:
+[docs/artefactos.md](docs/artefactos.md) · wiki completa: [wiki/](wiki/).
+
+Novedades v0.11.1: **16 bugfixes** (launchers rotos con cef, variantes que se
+sobrescribían, install.sh roto, MCP sin variants, fuga de staging en /tmp).
+
 Novedades v0.11.0: **taurin-cef real para Linux y Windows — Chromium embebido sin compilar nada, lanzadores oficiales**.
 - **`-runtime cef` funciona de verdad en ambas plataformas**: los lanzadores
   son los binarios **oficiales precompilados del proyecto CEF** (canal stable,
