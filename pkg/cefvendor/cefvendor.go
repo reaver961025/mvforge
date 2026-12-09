@@ -156,6 +156,17 @@ func (c *chunk) readExpectedSum() string {
 	return ""
 }
 
+// sum identifies the exact vendorized content: the sha256 of the
+// reassembled tarball when SHA256SUMS knows it, else the version. The cache
+// marker stores this so a regenerated tarball (same version, different
+// content — e.g. the strip optimization pass) forces a re-extract.
+func (c *chunk) sum() string {
+	if s := c.readExpectedSum(); s != "" {
+		return s[:min(16, len(s))]
+	}
+	return c.Version
+}
+
 // Find reports an already-extracted CEF distribution for the platform: first
 // the vendor dirs (third_party/cef/<plat>), then the user cache dir.
 func Find(platform string) (string, bool) {
@@ -195,9 +206,14 @@ func Ensure(platform string, log func(string)) (string, error) {
 		}
 	}
 	if d, ok := Find(platform); ok {
-		// si los paquetes vendorizados son más nuevos que el caché, reextraer
-		if c, err := FindChunks(platform); err == nil && markerVersion(d) != c.Version {
-			emit("cefvendor: actualizando CEF vendorizado " + markerVersion(d) + " → " + c.Version)
+		// si el caché no corresponde a los paquetes vendorizados actuales
+		// (versión O contenido: mismo nombre pero tarball regenerado —
+		// p.ej. el paso de strip/unstrip de make_cef_packages.sh), reextraer.
+		// Sin esto, un usuario con el caché del tarball sin optimizar
+		// (1.4 GB extraídos) seguiría usándolo aunque el repo ya vendorice
+		// el bundle optimizado.
+		if c, err := FindChunks(platform); err == nil && markerVersion(d) != c.sum() {
+			emit("cefvendor: actualizando CEF vendorizado en el caché (" + markerVersion(d) + " → " + c.sum() + ")")
 		} else {
 			return d, nil
 		}
@@ -223,6 +239,10 @@ func markerVersion(dir string) string {
 	if err != nil {
 		return ""
 	}
+	// Formato del marker: "<versión>\n<sha16 del tarball>" (nuevo) o
+	// "<versión>" a secas (cachés viejos): el contenido completo, porque
+	// Ensure compara contra c.sum() y un marker viejo sin sha nunca
+	// coincide → re-extracción, justo lo buscado.
 	return strings.TrimSpace(string(b))
 }
 
@@ -325,7 +345,11 @@ func (c *chunk) extract(target, platform string) error {
 	if err := os.Rename(partial, target); err != nil {
 		return fail(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, markerName), []byte(c.Version+"\n"), 0o644); err != nil {
+	// el marker lleva la versión y el sha del tarball: contenido distinto
+	// (p.ej. tarball re-optimizado) → re-extracción aunque la versión no
+	// cambie. Formato: "<versión>\n<sha16>" (el viejo "<versión>" también
+	// se acepta al leer y fuerza re-extraer porque no coincide).
+	if err := os.WriteFile(filepath.Join(target, markerName), []byte(c.Version+"\n"+c.sum()+"\n"), 0o644); err != nil {
 		return fail(err)
 	}
 	return nil

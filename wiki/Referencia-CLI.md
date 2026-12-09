@@ -120,9 +120,13 @@ Ver [Interfaces TUI/GUI/MCP](Interfaces-TUI-GUI-MCP).
 ```toml
 [avif]
 default_quality = 100
-effort = 4
 [avif.folders]        # calidad por subcarpeta de img/
 pictures = 75
+
+[conversions]         # control fino de la compresión AVIF y el caché
+preset = "balanced"   # balanced (default) | fast | max
+effort = -1           # -1 = sigue al preset; 0 lento/mejor … 10 rápido
+cache = true          # conversiones persistentes entre builds/variants
 
 [audio]
 enabled = true        # WAV → OGG Opus 96k

@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/reaver961025/mvforge/pkg/convcache"
 )
 
 // Encoder is one discovered audio encoder.
@@ -40,6 +42,7 @@ type Result struct {
 	OrigBytes int64  `json:"orig_bytes"`
 	NewBytes  int64  `json:"new_bytes"`
 	Skipped   bool   `json:"skipped"` // dry-run or dst already present
+	CacheHit  bool   `json:"cache_hit"`
 	Err       error  `json:"-"`
 }
 
@@ -120,7 +123,16 @@ func (e *Encoder) Convert(ctx context.Context, src, dst string) error {
 // With dryRun the original files are left untouched and results are skipped
 // candidates; otherwise each source WAV is removed after a successful
 // conversion (callers pass a staged copy, never the user project).
-func (e *Encoder) ConvertTree(ctx context.Context, audioDir string, parallelism int, dryRun bool) ([]Result, error) {
+//
+// cache (optional) persiste las conversiones entre builds: un hit copia el
+// .ogg anterior sin volver a codificar y CacheHit refleja el ahorro.
+func (e *Encoder) ConvertTree(ctx context.Context, audioDir string, parallelism int, dryRun bool, cache *convcache.Cache) ([]Result, error) {
+	var encVer string
+	if cache != nil {
+		// el codificador entra en la clave: cambiar opusenc→ffmpeg o la
+		// versión cambia el bitstream
+		encVer = e.Kind
+	}
 	var srcs []string
 	_ = filepath.WalkDir(audioDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -173,6 +185,27 @@ func (e *Encoder) ConvertTree(ctx context.Context, audioDir string, parallelism 
 					results[i] = r
 					continue
 				}
+				// caché de conversiones: mismo WAV+bitrate ya codificado
+				// en un build anterior → copia sin gastar CPU
+				if cache != nil {
+					if srcHash, err := convcache.HashFile(src); err == nil {
+						k := convcache.Key{Kind: "opus", SrcHash: srcHash,
+							Params: "br=" + convcache.DefaultOpusBitrate, Encoder: encVer}
+						if hit, _ := cache.Get(k); hit != "" {
+							if err := copyFileTo(hit, dst); err == nil {
+								if st, err := os.Stat(dst); err == nil {
+									r.NewBytes = st.Size()
+								}
+								r.CacheHit = true
+								if err := os.Remove(src); err != nil {
+									r.Err = fmt.Errorf("eliminando el WAV original: %w", err)
+								}
+								results[i] = r
+								continue
+							}
+						}
+					}
+				}
 				if err := e.Convert(ctx, src, dst); err != nil {
 					r.Err = err
 					results[i] = r
@@ -185,6 +218,14 @@ func (e *Encoder) ConvertTree(ctx context.Context, audioDir string, parallelism 
 				}
 				if st, err := os.Stat(dst); err == nil {
 					r.NewBytes = st.Size()
+				}
+				// alimentar el caché con conversiones nuevas
+				if cache != nil {
+					if srcHash, err := convcache.HashFile(src); err == nil {
+						k := convcache.Key{Kind: "opus", SrcHash: srcHash,
+							Params: "br=" + convcache.DefaultOpusBitrate, Encoder: encVer}
+						_ = cache.Put(k, dst, src) // fallo de caché no rompe el build
+					}
 				}
 				if err := os.Remove(src); err != nil {
 					r.Err = fmt.Errorf("eliminando el WAV original: %w", err)
@@ -207,4 +248,23 @@ func tailN(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// copyFileTo copia src a dst (permisos 0644, dst recién creado).
+func copyFileTo(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = out.ReadFrom(in)
+	return err
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/cefvendor"
 	"github.com/reaver961025/mvforge/pkg/config"
+	"github.com/reaver961025/mvforge/pkg/convcache"
 	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
@@ -91,6 +92,8 @@ type AudioSummary struct {
 	Failed    int   `json:"failed"`
 	OrigBytes int64 `json:"orig_bytes"`
 	OpusBytes int64 `json:"opus_bytes"`
+	// CacheHits cuenta los .ogg servidos desde el caché de conversiones.
+	CacheHits int `json:"cache_hits"`
 }
 
 // Artifact is one produced file.
@@ -108,6 +111,9 @@ type AvifSummary struct {
 	AvifBytes int64          `json:"avif_bytes"`
 	Duration  time.Duration  `json:"duration_ms"`
 	Quality   map[string]int `json:"quality"` // subfolder -> quality used
+	// CacheHits cuenta los .avif servidos desde el caché de conversiones
+	// (no se re-codificaron).
+	CacheHits int `json:"cache_hits"`
 }
 
 func (o Options) emit(step, detail string, progress float64) {
@@ -203,6 +209,27 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		o.emit("core", "core: "+rep.Text, 0.105)
 	}
 
+	// 3.5) caché de conversiones persistente junto al proyecto: los builds
+	// siguientes (y las variantes de distribución -variants) reutilizan las
+	// conversiones AVIF/Opus sin re-codificar. La clave mezcla el hash del
+	// archivo fuente con calidad/effort/bitrate y la versión del codificador:
+	// cambiar un parámetro convierte en un cache miss, no en un resultado
+	// equivocado. Se abre una vez por Run y lo comparten los pasos 4 y 4b.
+	var cache *convcache.Cache
+	if o.Cfg.Conversions.CacheEnabled(o.Platform) {
+		if c, err := convcache.Open(proj.Root); err != nil {
+			o.emitWarn("caché de conversiones: " + err.Error() + " — se re-codificará")
+		} else {
+			cache = c
+			if o.Cfg.Conversions.CleanCache {
+				cache.Prune()
+			}
+			if mb := float64(cache.SizeBytes()) / 1048576; mb > 0 {
+				o.emit("cache", fmt.Sprintf("caché de conversiones: %.1f MB reutilizables en %s", mb, c.Dir()), 0.095)
+			}
+		}
+	}
+
 	// 4) AVIF conversion
 	if o.Cfg.Avif.Enabled {
 		o.emit("convert", "convirtiendo imágenes a AVIF…", 0.1)
@@ -211,7 +238,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			return nil, err
 		}
 		results, err := bin.ConvertTree(ctx, filepath.Join(staging, "img"), o.Parallelism, o.Cfg.Avif.Effort,
-			func(rel string) int { return o.Cfg.Avif.QualityForPath(rel) }, true)
+			func(rel string) int { return o.Cfg.Avif.QualityForPath(rel) }, true, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -227,6 +254,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			sum.AvifBytes += r.NewBytes
 			sum.Duration += r.Duration
 			sum.Quality[r.Subfolder] = r.Quality
+			if r.CacheHit {
+				sum.CacheHits++
+			}
 		}
 		res.Avif = sum
 		if sum.Failed > 0 {
@@ -246,7 +276,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			if err != nil {
 				o.emitWarn("audio: " + err.Error() + " — paso omitido")
 			} else {
-				results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false)
+				results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false, cache)
 				if err != nil {
 					// no abortar todo el build por un WAV problemático:
 					// degradar a warning como el paso AVIF
@@ -259,16 +289,24 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 						o.emitWarn("audio: " + r.Err.Error())
 						continue
 					}
-					if r.Skipped {
-						continue
-					}
-					sum.Converted++
-					sum.OrigBytes += r.OrigBytes
-					sum.OpusBytes += r.NewBytes
+				if r.Skipped {
+					continue
 				}
-				res.Audio = sum
+				sum.Converted++
+				sum.OrigBytes += r.OrigBytes
+				sum.OpusBytes += r.NewBytes
+				if r.CacheHit {
+					sum.CacheHits++
+				}
+			}
+			res.Audio = sum
+			if sum.CacheHits > 0 {
+				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB, %d desde caché)",
+					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576, sum.CacheHits), 0.5)
+			} else {
 				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
 					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
+			}
 			}
 	}
 

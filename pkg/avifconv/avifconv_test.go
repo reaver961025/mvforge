@@ -88,7 +88,7 @@ func TestConvertTreePerFolderQualityAndDelete(t *testing.T) {
 			return 75
 		}
 		return 100
-	}, true)
+	}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestConvertTreePerFolderQualityAndDelete(t *testing.T) {
 		}
 	}
 	// second run: everything already converted, no errors, originals gone
-	res2, err := b.ConvertTree(context.Background(), img, 2, 4, func(string) int { return 100 }, false)
+	res2, err := b.ConvertTree(context.Background(), img, 2, 4, func(string) int { return 100 }, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

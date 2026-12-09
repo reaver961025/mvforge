@@ -15,8 +15,8 @@ squashfs): no hay descargas ni compilaciones posteriores.
 **Linux** (glibc ≤ 2.34, Ubuntu 22.04+):
 
 ```sh
-curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.11.0-linux/mvforge-v0.11.0-linux-amd64.zip
-mkdir -p ~/apps && unzip mvforge-v0.11.0-linux-amd64.zip -d ~/apps/
+curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.0-linux/mvforge-v0.12.0-linux-amd64.zip
+mkdir -p ~/apps && unzip mvforge-v0.12.0-linux-amd64.zip -d ~/apps/
 chmod +x ~/apps/mvforge/mvforge ~/apps/mvforge/mvforge-gui
 # opcional: enlazar al PATH
 sudo ln -s ~/apps/mvforge/mvforge /usr/local/bin/mvforge
@@ -25,7 +25,7 @@ sudo ln -s ~/apps/mvforge/mvforge-gui /usr/local/bin/mvforge-gui
 mvforge doctor -project /ruta/al/juego
 ```
 
-**Windows**: descomprimir `mvforge-v0.11.0-windows-amd64.zip` donde quieras y
+**Windows**: descomprimir `mvforge-v0.12.0-windows-amd64.zip` donde quieras y
 ejecutar `mvforge.exe` / `mvforge-gui.exe`. Sin instalación ni permisos.
 
 Importante:
@@ -114,6 +114,40 @@ Novedades v0.10.0: **cifrado RPG Maker MV — decrypt/encrypt de assets rpgmvp/r
   encadenar el build AVIF sin salir del protocolo.
 - Verificado contra un juego MV real: 1250/1250 assets descifrados (832
   rpgmvp + 418 rpgmvo, magia correcta al 100%) y round-trip byte a byte.
+
+Novedades v0.12.0: **CEF optimizado y flujo de conversión con caché**.
+- **Cambio 1 — CEF vendorizado optimizado en ambas plataformas**: el script
+  de vendorización (`make_cef_packages.sh`) ahora aplica `strip
+  --strip-unneeded` a **todos** los binarios del bundle (por magia de
+  archivo: ELF y PE — `libcef.so`, `libvk_swiftshader.so`, `libvulkan.so.1`,
+  `chrome-sandbox`, `libcef.dll`, `vk_swiftshader.dll`, `d3dcompiler_47.dll`,
+  `dxcompiler.dll`, `vulkan-1.dll`, `bootstrap.exe`…), elimina el contenido
+  dev-only que nunca entra en un release (`include/`, `libcef_dll/`, `cmake/`,
+  `bazel/`, `*.lib`, `CREDITS.html`) y re-empaqueta de forma determinista.
+  Los paquetes vendorizados pasan de **497 MB → 311 MB**. Los lanzadores
+  taurin también van stripped (`taurin` 16→12 MB, `taurin-cef` 2.6 MB→772 KB).
+  Verificado: exportaciones dinámicas intactas (247 `libcef.so` / 254
+  `libcef.dll` / 30 `chrome_elf.dll`), dav1d/AVIF presente, glibc ≤ 2.25,
+  `chrome-sandbox` ejecutable, y `taurin-cef` arranca con el bundle (carga
+  ICU/pak). El caché del usuario se re-extrae automáticamente cuando el
+  contenido vendorizado cambia (marker con sha256 del tarball). Flags del
+  script: `--keep-sdk` (conservar headers/cmake para compilar contra CEF),
+  `--keep-credits`, `--locales "es,en"` (filtrar idiomas).
+- **Cambio 2 — las conversiones AVIF/OGG ya no se pierden**: caché
+  persistente de conversiones en `<proyecto>/.mvforge-cache` (on por
+  defecto). La clave mezcla hash del archivo + calidad + effort + versión de
+  avifenc/opusenc, así que **cambiar un parámetro re-codifica** (nunca se
+  reusa una conversión con otros ajustes) y los builds repetidos, las
+  variantes de idioma (`-variants es,en`) y los formatos de distribución
+  reutilizan todas las conversiones anteriores — solo el primer build paga
+  la codificación (medido: 2.º build y variante completa con 100% de hits,
+  conversión ~10 ms frente a ~30 s).
+- **Cambio 2 — control fino de la compresión AVIF**: nueva sección
+  `[conversions]` en `mvforge.toml` con `preset = "balanced" (default) |
+  "fast" | "max"` y `effort = -1..10` (el explícito gana al preset), además
+  de los flags CLI `-preset`, `-effort` y `-cache on|off`. El default
+  **balanceado** (effort 5) da buen ratio a velocidad usable; `max` (2)
+  apura el tamaño a costa de tiempo y `fast` (8) para iterar.
 
 Novedades v0.9.0: **CEF vendorizado — Chromium embebido sin compilar nada**.
 - La distribución binaria oficial de CEF (canal stable) va vendorizada en
@@ -365,9 +399,13 @@ un veredicto final (`ok` / `avisos` / `problemas`).
 ```toml
 [avif]
 default_quality = 100
-effort = 4
 [avif.folders]        # calidad por subcarpeta de img/
 pictures = 75
+
+[conversions]         # control fino de la compresión AVIF y el caché
+preset = "balanced"  # balanced (default) | fast | max
+effort = -1           # -1 = sigue al preset; 0 lento/mejor … 10 rápido
+cache = true          # conversiones persistentes entre builds/variants
 
 [audio]
 enabled = true        # WAV → OGG Opus 96k (requiere ffmpeg/opusenc)

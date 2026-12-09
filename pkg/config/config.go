@@ -13,14 +13,15 @@ import (
 
 // Config is the root configuration.
 type Config struct {
-	Avif     Avif     `toml:"avif"`
-	Audio    Audio    `toml:"audio"`
-	Prune    Prune    `toml:"prune"`
-	ErrorLog ErrorLog `toml:"error_log"`
-	Patches  Patches  `toml:"patches"`
-	Core     Core     `toml:"core"`
-	Package  Package  `toml:"package"`
-	Runtime  Runtime  `toml:"runtime"`
+	Avif        Avif        `toml:"avif"`
+	Audio       Audio       `toml:"audio"`
+	Conversions Conversions `toml:"conversions"`
+	Prune       Prune       `toml:"prune"`
+	ErrorLog    ErrorLog    `toml:"error_log"`
+	Patches     Patches     `toml:"patches"`
+	Core        Core        `toml:"core"`
+	Package     Package     `toml:"package"`
+	Runtime     Runtime     `toml:"runtime"`
 }
 
 // Core upgrades the engine core of the staged copy.
@@ -54,7 +55,63 @@ type Avif struct {
 	// Folders maps img/<subfolder> -> quality (e.g. pictures = 75).
 	Folders map[string]int `toml:"folders"`
 	// Effort is the encoder speed: 0 slowest/best compression, 10 fastest.
+	// The fine-grained CLI/config control lives in [conversions] (Presets +
+	// Effort override); this field keeps the effective value.
 	Effort int `toml:"effort"`
+}
+
+// Conversions controls the conversion cache and the AVIF compression
+// presets: fine-grained control over how hard the encoder works.
+type Conversions struct {
+	// Preset is a named compression profile: "balanced" (default — good
+	// ratio at usable speed), "fast" (quick builds) or "max" (smallest
+	// files, slowest). It sets Effort when the user did not pin one.
+	Preset string `toml:"preset"`
+	// Effort overrides the preset's effort: 0 slowest/best compression,
+	// 10 fastest. -1 (default) = follow the preset.
+	Effort int `toml:"effort"`
+	// Cache persists AVIF/Opus conversions between builds so variants
+	// (language, distribution formats) reuse them instead of
+	// re-encoding (default true). The cache lives in
+	// <project>/.mvforge-cache.
+	Cache bool `toml:"cache"`
+	// CleanCache prunes stale cache entries (missing metadata) at the
+	// start of a build.
+	CleanCache bool `toml:"clean_cache"`
+}
+
+// Preset efforts for [conversions] preset. The mapping is deliberately
+// conservative: AVIF encoding time grows super-linearly below ~4.
+const (
+	PresetBalanced = "balanced"
+	PresetFast     = "fast"
+	PresetMax      = "max"
+)
+
+// PresetEffort returns the avifenc effort for a preset name.
+func PresetEffort(preset string) int {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case PresetFast:
+		return 8
+	case PresetMax:
+		return 2
+	default: // balanced y "" — el default balanceado pedido
+		return 5
+	}
+}
+
+// EffectiveEffort resolves the effort actually used: an explicit
+// [conversions] effort (>= 0) wins; else the preset decides.
+func (c Conversions) EffectiveEffort() int {
+	if c.Effort >= 0 && c.Effort <= 10 {
+		return c.Effort
+	}
+	return PresetEffort(c.Preset)
+}
+
+// CacheEnabled reports whether the conversion cache is on for the build.
+func (c Conversions) CacheEnabled(platform string) bool {
+	return c.Cache
 }
 
 // Prune controls unused-asset removal.
@@ -103,10 +160,16 @@ func Default() Config {
 			Folders: map[string]int{
 				"pictures": 75,
 			},
-			Effort: 4,
+			Effort: PresetEffort(PresetBalanced),
 		},
 		Audio: Audio{
 			Enabled: true,
+		},
+		Conversions: Conversions{
+			Preset:     PresetBalanced,
+			Effort:     -1, // sigue al preset
+			Cache:      true,
+			CleanCache: false,
 		},
 		Prune: Prune{
 			Enabled:       true,
@@ -142,6 +205,15 @@ func (c *Config) Validate() error {
 	}
 	if c.Avif.Effort < 0 || c.Avif.Effort > 10 {
 		return fmt.Errorf("config: avif.effort must be 0..10, got %d", c.Avif.Effort)
+	}
+	switch c.Conversions.Preset {
+	case "", PresetBalanced, PresetFast, PresetMax:
+	default:
+		return fmt.Errorf("config: conversions.preset must be %s|%s|%s, got %q",
+			PresetBalanced, PresetFast, PresetMax, c.Conversions.Preset)
+	}
+	if c.Conversions.Effort < -1 || c.Conversions.Effort > 10 {
+		return fmt.Errorf("config: conversions.effort must be -1 (preset) or 0..10, got %d", c.Conversions.Effort)
 	}
 	switch c.Package.Compression {
 	case "store", "fast", "normal", "max":
@@ -185,18 +257,40 @@ func clamp(q int) int {
 }
 
 // Load reads a TOML file over the defaults (missing fields keep defaults).
+// After merging, [conversions] preset/effort resolves to the effective
+// Avif.Effort (the old [avif] effort field keeps working: an explicit
+// effort in [avif] that differs from the preset default wins only when
+// [conversions] effort is unset — coherent with the old behavior).
 func Load(path string) (Config, error) {
 	cfg := Default()
 	if path == "" {
+		cfg.applyPresetEffort()
 		return cfg, cfg.Validate()
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
+		cfg.applyPresetEffort()
 		return cfg, cfg.Validate()
 	}
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
 		return Default(), fmt.Errorf("config: %w", err)
 	}
+	cfg.applyPresetEffort()
 	return cfg, cfg.Validate()
+}
+
+// applyPresetEffort resolves [conversions] into Avif.Effort: an explicit
+// [avif] effort written by the user (≠ the built-in default) pins the
+// effort; otherwise the [conversions] preset/effort decides.
+func (c *Config) applyPresetEffort() {
+	if c.Conversions.Effort >= 0 {
+		c.Avif.Effort = c.Conversions.Effort
+		return
+	}
+	const builtinDefault = 5 // PresetEffort(balanced): Default() lo usa
+	if c.Avif.Effort != builtinDefault {
+		return // effort explícito del usuario: se respeta
+	}
+	c.Avif.Effort = PresetEffort(c.Conversions.Preset)
 }
 
 // Save writes the configuration to a TOML file.

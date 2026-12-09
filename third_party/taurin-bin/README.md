@@ -7,10 +7,17 @@ Ejecutables precompilados que mvforge instala en los releases. Se buscan aquí
 
 | Plataforma | Archivo | Engine | Origen |
 |---|---|---|---|
-| linux | `taurin` (16 MB) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh` |
-| linux | `taurin-cef` (2.6 MB) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), vendorizado tal cual en el repo |
+| linux | `taurin` (12 MB, stripped) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh` |
+| linux | `taurin-cef` (772 KB, stripped) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), vendorizado stripped |
 | windows | `taurin.exe` (29 MB) + `WebView2Loader.dll` | wry | choonarine/taurin + parches mvforge, cross-compilado con `scripts/build_taurin_windows.sh` |
-| windows | `taurin-cef.exe` (4.6 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable), vendorizado tal cual en el repo |
+| windows | `taurin-cef.exe` (4.5 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable), vendorizado tal cual |
+
+Los binarios de Linux van **stripped** (`strip --strip-unneeded`): el ELF
+carga igual (verificado: `taurin-cef` arranca con el bundle CEF vendorizado
+— ICU/pak cargan; en entorno headless solo falta `$DISPLAY`) y se tira el
+lastre de símbolos de depuración: `taurin` 16→12 MB y `taurin-cef`
+2.6 MB→772 KB. Los `.exe` de Windows ya llegan stripped de fábrica
+("stripped to external PDB").
 
 ## Procedencia y verificación
 

@@ -21,11 +21,11 @@ binarios de terceros en `third_party/`, funciona sin red.
 
 ```sh
 # 1. Descargar el zip del release (o desde la página de Releases del repo)
-curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.11.0-linux/mvforge-v0.11.0-linux-amd64.zip
+curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.0-linux/mvforge-v0.12.0-linux-amd64.zip
 
 # 2. Descomprimir donde quieras tenerlo
 mkdir -p ~/apps
-unzip mvforge-v0.11.0-linux-amd64.zip -d ~/apps/
+unzip mvforge-v0.12.0-linux-amd64.zip -d ~/apps/
 
 # 3. Dar permisos de ejecución
 chmod +x ~/apps/mvforge/mvforge ~/apps/mvforge/mvforge-gui
@@ -41,7 +41,7 @@ mvforge doctor -project /ruta/a/tu/juego
 
 ## Windows
 
-1. Descarga `mvforge-v0.11.0-windows-amd64.zip` desde la página de Releases.
+1. Descarga `mvforge-v0.12.0-windows-amd64.zip` desde la página de Releases.
 2. Descomprímelo donde quieras (p. ej. `C:\apps\mvforge`).
 3. Ejecuta `mvforge.exe` (CLI) o `mvforge-gui.exe` (interfaz gráfica).
 
