@@ -30,6 +30,11 @@ type Meta struct {
 	Version     string
 	ExeName     string // launcher name inside the payload ("taurin"/"taurin.exe" or renamed)
 	Description string
+	// LaunchArgs son los flags del runtime (p. ej. los del engine cef);
+	// vacío = sin flags (engine wry). Los usan AppRun del AppImage y el
+	// launcher del .deb para que --url=file://www/... resuelva desde el
+	// directorio del juego.
+	LaunchArgs string
 }
 
 // ---------- Windows SFX ----------
@@ -107,15 +112,25 @@ func BuildWindowsSFX(gameDir string, m Meta, out string, sevenZip string, level 
 		return "", err
 	}
 	defer outFile.Close()
-	appendFile(outFile, sfx)
-	fmt.Fprint(outFile, cfg)
-	appendFile(outFile, payload7z)
-	os.Chmod(out, 0o755)
+	if err := appendFile(outFile, sfx); err != nil {
+		return "", fmt.Errorf("installer: sfx: %w", err)
+	}
+	if _, err := fmt.Fprint(outFile, cfg); err != nil {
+		return "", fmt.Errorf("installer: config sfx: %w", err)
+	}
+	if err := appendFile(outFile, payload7z); err != nil {
+		return "", fmt.Errorf("installer: payload sfx: %w", err)
+	}
+	if err := os.Chmod(out, 0o755); err != nil {
+		return "", err
+	}
 	return out, nil
 }
 
 func renderWindowsSetup(m Meta) string {
 	name := m.Name
+	// título apto para PowerShell de una comilla simple: '' = '
+	title := strings.ReplaceAll(m.Title, "'", "''")
 	return `@echo off
 setlocal EnableExtensions
 set "SRC=%~dp0"
@@ -129,11 +144,11 @@ if errorlevel 8 goto :err
 
 rem --- acceso directo en el escritorio ---
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
- "$ws = New-Object -ComObject WScript.Shell; $lnk = $ws.CreateShortcut([IO.Path]::Combine($ws.SpecialFolders['Desktop'], '` + m.Title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
+ "$ws = New-Object -ComObject WScript.Shell; $lnk = $ws.CreateShortcut([IO.Path]::Combine($ws.SpecialFolders['Desktop'], '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
 
 rem --- acceso directo en el menu inicio ---
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
- "$ws = New-Object -ComObject WScript.Shell; $dir = [IO.Path]::Combine($ws.SpecialFolders['Programs'], '` + m.Title + `'); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $lnk = $ws.CreateShortcut([IO.Path]::Combine($dir, '` + m.Title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
+ "$ws = New-Object -ComObject WScript.Shell; $dir = [IO.Path]::Combine($ws.SpecialFolders['Programs'], '` + title + `'); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $lnk = $ws.CreateShortcut([IO.Path]::Combine($dir, '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
 
 rem --- registro para desinstalar ---
 set "SW=HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\` + name + `"
@@ -156,6 +171,8 @@ exit /b 1
 }
 
 func renderWindowsUninstall(m Meta) string {
+	// título apto para PowerShell de una comilla simple: '' = '
+	title := strings.ReplaceAll(m.Title, "'", "''")
 	return `@echo off
 setlocal
 set "DST=%LOCALAPPDATA%\Programs\` + m.Name + `"
@@ -164,7 +181,7 @@ set "TITLE=` + m.Title + `"
 echo Desinstalando %TITLE% ...
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\` + m.Name + `" /f >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
- "Remove-Item -Force ([IO.Path]::Combine((New-Object -ComObject WScript.Shell).SpecialFolders['Desktop'], '` + m.Title + `.lnk')) -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force ([IO.Path]::Combine((New-Object -ComObject WScript.Shell).SpecialFolders['Programs'], '` + m.Title + `')) -ErrorAction SilentlyContinue"
+ "Remove-Item -Force ([IO.Path]::Combine((New-Object -ComObject WScript.Shell).SpecialFolders['Desktop'], '` + title + `.lnk')) -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force ([IO.Path]::Combine((New-Object -ComObject WScript.Shell).SpecialFolders['Programs'], '` + title + `')) -ErrorAction SilentlyContinue"
 rd /s /q "%DST%"
 echo Listo.
 pause
@@ -257,7 +274,11 @@ func buildDebData(gameDir string, m Meta) ([]byte, error) {
 	}
 
 	// /usr/bin/<name> launcher
-	launcher := "#!/bin/sh\nexec /opt/" + m.Name + "/taurin \"$@\"\n"
+	launcher := "#!/bin/sh\ncd /opt/" + m.Name + "/" + m.Name + "\nexec ./" + m.ExeName
+	if m.LaunchArgs != "" {
+		launcher += " " + m.LaunchArgs
+	}
+	launcher += " \"$@\"\n"
 	if err := writeTarFile(tw, "./usr/bin/"+m.Name, []byte(launcher), 0o755, now); err != nil {
 		return nil, err
 	}
@@ -266,7 +287,7 @@ func buildDebData(gameDir string, m Meta) ([]byte, error) {
 		"Type=Application\n" +
 		"Name=" + m.Title + "\n" +
 		"Exec=" + m.Name + "\n" +
-		"Path=/opt/" + m.Name + "\n" +
+		"Path=/opt/" + m.Name + "/" + m.Name + "\n" +
 		"Icon=" + m.Name + "\n" +
 		"Terminal=false\n" +
 		"Categories=Game;\n" +

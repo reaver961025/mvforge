@@ -120,14 +120,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.quitting = true
 				return m, tea.Quit
 			}
-		case tea.KeyTab, tea.KeyShiftTab, tea.KeyUp, tea.KeyDown:
+		case tea.KeyTab, tea.KeyShiftTab:
 			if m.step == stepOptions {
 				m.platform = 1 - m.platform
 				m.fmtCur = 0
 				if m.platform == 1 {
-					// windows: sfx en lugar de deb/appimage
-					m.formats = map[string]bool{"portable": true}
-				} else if _, ok := m.formats["sfx"]; ok {
+					// windows: deb/appimage no aplican; conservar el resto
+					delete(m.formats, "deb")
+					delete(m.formats, "appimage")
+				} else {
+					// linux: sfx no aplica; conservar el resto
 					delete(m.formats, "sfx")
 				}
 			}

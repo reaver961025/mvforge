@@ -99,7 +99,6 @@ func parseVersion(base, platform string) string {
 // code change; with several versions present the newest wins.
 func FindChunks(platform string) (*chunk, error) {
 	plat := DirName(platform)
-	var found *chunk
 	for _, dir := range packagesDirs() {
 		matches, _ := filepath.Glob(filepath.Join(dir, "cef_binary_*_"+plat+"_minimal.tar.bz2.part00"))
 		sort.Strings(matches)
@@ -112,13 +111,12 @@ func FindChunks(platform string) (*chunk, error) {
 		if err := c.loadParts(); err != nil {
 			return nil, err
 		}
-		found = c
+		// primer root válido gana (MVFORGE_THIRD_PARTY tiene prioridad,
+		// igual que Find() y el resto de Find* del repo)
+		return c, nil
 	}
-	if found == nil {
-		return nil, fmt.Errorf("cefvendor: no hay paquetes CEF vendorizados para %s (busqué cef_binary_*_%s_minimal.tar.bz2.part* en %s)",
-			platform, plat, strings.Join(packagesDirs(), ", "))
-	}
-	return found, nil
+	return nil, fmt.Errorf("cefvendor: no hay paquetes CEF vendorizados para %s (busqué cef_binary_*_%s_minimal.tar.bz2.part* en %s)",
+		platform, plat, strings.Join(packagesDirs(), ", "))
 }
 
 // loadParts resolves and validates the consecutive .partNN files.

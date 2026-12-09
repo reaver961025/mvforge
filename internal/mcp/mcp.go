@@ -67,7 +67,9 @@ type buildIn struct {
 	Quality  map[string]int `json:"quality,omitempty" jsonschema:"calidad AVIF por subcarpeta de img (0-100), ej. pictures=75"`
 	Engine   string         `json:"engine,omitempty" jsonschema:"runtime del release: wry (WebView del sistema) o cef (Chromium embebido, oficial CEF); default wry"`
 	Variants []string       `json:"variants,omitempty" jsonschema:"idiomas separados; cada uno aplica loc/<lang>.csv y añade artefactos -<lang>"`
-	LocDir   string         `json:"loc_dir,omitempty" jsonschema:"directio con <lang>.csv; default <project>/loc"`
+	LocDir   string         `json:"loc_dir,omitempty" jsonschema:"directorio con <lang>.csv; default <project>/loc"`
+	Patches  []string       `json:"patches,omitempty" jsonschema:"parches de motor: resolution, preload (vacío = ninguno)"`
+	ErrLog   *bool          `json:"errlog,omitempty" jsonschema:"inyecta el logger de errores en runtime (default true)"`
 }
 
 type buildOut struct {
@@ -225,6 +227,14 @@ func addCommonTools(s *mcp.Server) {
 		if out == "" {
 			out = "dist-cli"
 		}
+		proj, err := mvproject.Detect(in.Project)
+		if err != nil {
+			return nil, buildOut{}, err
+		}
+		locDir := in.LocDir
+		if locDir == "" {
+			locDir = filepath.Join(proj.Root, "loc")
+		}
 		cfg := config.Default()
 		if len(in.Quality) > 0 {
 			cfg.Avif.Folders = in.Quality
@@ -232,42 +242,84 @@ func addCommonTools(s *mcp.Server) {
 				return nil, buildOut{}, err
 			}
 		}
+		if in.ErrLog != nil {
+			cfg.ErrorLog.Enabled = *in.ErrLog
+		}
+		if len(in.Patches) > 0 {
+			cfg.Patches.Enabled = in.Patches
+		}
 		if in.Engine != "" {
 			cfg.Runtime.Engine = in.Engine
 		}
-		var log []string
-		res, err := pipeline.Run(ctx, pipeline.Options{
-			ProjectPath: in.Project,
-			Cfg:         cfg,
-			Platform:    platform,
-			Formats:     formats,
-			OutputDir:   out,
-			Report: func(e pipeline.Event) {
-				if e.Level == "warn" {
-					log = append(log, "[aviso] "+e.Detail)
-				} else {
-					log = append(log, "["+e.Step+"] "+e.Detail)
-				}
-			},
-		})
+
+		run := func(variant, locFile string) (*pipeline.Result, error) {
+			var log []string
+			res, err := pipeline.Run(ctx, pipeline.Options{
+				ProjectPath: in.Project,
+				Cfg:         cfg,
+				Platform:    platform,
+				Formats:     formats,
+				OutputDir:   out,
+				LocFile:     locFile,
+				Variant:     variant,
+				Report: func(e pipeline.Event) {
+					if e.Level == "warn" {
+						log = append(log, "[aviso] "+e.Detail)
+					} else {
+						log = append(log, "["+e.Step+"] "+e.Detail)
+					}
+				},
+			})
+			if err != nil {
+				return res, fmt.Errorf("%w; progreso: %s", err, strings.Join(log, " | "))
+			}
+			return res, nil
+		}
+
+		bo := buildOut{}
+		merge := func(res *pipeline.Result) {
+			defer pipeline.CleanupStaging(res)
+			bo.ErrLog = bo.ErrLog || res.ErrLog
+			if res.RuntimeEngine != "" {
+				bo.Runtime = res.RuntimeEngine
+			}
+			for _, a := range res.Artifacts {
+				bo.Artifacts = append(bo.Artifacts, artifactOut{Kind: a.Kind, Path: a.Path, MB: float64(a.Size) / 1048576})
+			}
+			if res.Avif != nil {
+				bo.Avif = fmt.Sprintf("%d convertidas, %d fallos, %.1f MB → %.1f MB",
+					res.Avif.Converted, res.Avif.Failed,
+					float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576)
+			}
+			if res.Prune != nil {
+				bo.Prune = res.Prune.Summary()
+			}
+			if res.Webview != nil {
+				bo.Webview = res.Webview.Summary()
+			}
+		}
+
+		res, err := run("", "")
 		if err != nil {
-			return nil, buildOut{}, fmt.Errorf("%w; progreso: %s", err, strings.Join(log, " | "))
+			return nil, buildOut{}, err
 		}
-		defer pipeline.CleanupStaging(res)
-		bo := buildOut{ErrLog: res.ErrLog, Runtime: res.RuntimeEngine}
-		for _, a := range res.Artifacts {
-			bo.Artifacts = append(bo.Artifacts, artifactOut{Kind: a.Kind, Path: a.Path, MB: float64(a.Size) / 1048576})
-		}
-		if res.Avif != nil {
-			bo.Avif = fmt.Sprintf("%d convertidas, %d fallos, %.1f MB → %.1f MB",
-				res.Avif.Converted, res.Avif.Failed,
-				float64(res.Avif.OrigBytes)/1048576, float64(res.Avif.AvifBytes)/1048576)
-		}
-		if res.Prune != nil {
-			bo.Prune = res.Prune.Summary()
-		}
-		if res.Webview != nil {
-			bo.Webview = res.Webview.Summary()
+		merge(res)
+
+		// variantes: un run extra por idioma (loc/<lang>.csv), como el CLI
+		for _, v := range in.Variants {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			locFile := filepath.Join(locDir, v+".csv")
+			if _, err := os.Stat(locFile); err != nil {
+				return nil, buildOut{}, fmt.Errorf("variantes: falta %s (genera el catálogo con mvforge loc extract)", locFile)
+			}
+			res, err := run(v, locFile)
+			if err != nil {
+				return nil, buildOut{}, err
+			}
+			merge(res)
 		}
 		return nil, bo, nil
 	})

@@ -13,6 +13,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
 	"github.com/reaver961025/mvforge/pkg/installer"
+	"github.com/reaver961025/mvforge/pkg/loc"
 	"github.com/reaver961025/mvforge/pkg/packager"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
@@ -61,6 +62,9 @@ func cmdBuild(args []string) {
 			fatal("build: %v", err)
 		}
 		printSummary(res)
+		// el staging queda en /tmp/mvforge-build-*: limpiarlo tras el
+		// resumen (la GUI/TUI/MCP ya lo hacen; el CLI no)
+		pipeline.CleanupStaging(res)
 	}
 
 	runOne("", "")
@@ -154,7 +158,18 @@ func cmdConvert(args []string) {
 	} else {
 		fatal("el avifenc vendido no funciona en este sistema: %v", err)
 	}
-	res, err := bin.ConvertTree(context.Background(), filepath.Join(proj.Root, "img"), 0,
+	// convertir sobre una copia staging: el proyecto fuente queda intacto
+	// (coherente con la ayuda y con 'audio')
+	work, err := os.MkdirTemp("", "mvforge-convert-*")
+	if err != nil {
+		fatal("%v", err)
+	}
+	defer os.RemoveAll(work)
+	staging := filepath.Join(work, "img")
+	if err := loc.CopyTree(filepath.Join(proj.Root, "img"), staging); err != nil {
+		fatal("convert: %v", err)
+	}
+	res, err := bin.ConvertTree(context.Background(), staging, 0,
 		func(rel string) int { return cfg.Avif.QualityForPath(rel) }, false)
 	if err != nil {
 		fatal("%v", err)
@@ -171,7 +186,8 @@ func cmdConvert(args []string) {
 		orig += r.OrigBytes
 		av += r.NewBytes
 	}
-	printf("convertidas: %d (fallos %d) — %.1f MB → %.1f MB (dry: originales intactos)", conv, fail, float64(orig)/1048576, float64(av)/1048576)
+	printf("convertidas: %d (fallos %d) — %.1f MB → %.1f MB (dry: originales intactos, resultado en %s)",
+		conv, fail, float64(orig)/1048576, float64(av)/1048576, work)
 }
 
 func cmdInstall(args []string) {
@@ -195,9 +211,13 @@ func cmdInstall(args []string) {
 		ProjectPath: c.project,
 		Cfg:         cfg,
 		Platform:    c.platform,
-		Formats:     []string{},
-		OutputDir:   work,
-		WorkDir:     work,
+		// "none": install solo necesita el staging staged, no artefactos;
+		// un formato desconocido hace que want() skip todos los pasos de
+		// empaquetado (7z/SFX/deb/appimage) — antes comprimía un 7z
+		// completo que luego se borraba con el work dir
+		Formats:   []string{"none"},
+		OutputDir: work,
+		WorkDir:   work,
 	})
 	if err != nil {
 		fatal("install: %v", err)

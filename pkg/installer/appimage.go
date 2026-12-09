@@ -113,7 +113,10 @@ func BuildAppImage(gameDir string, m Meta, out string, compLevel string) (string
 		return "", err
 	}
 	// AppRun
-	apprun := "#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE\"/" + m.ExeName + " \"$@\"\n"
+	apprun := "#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\ncd \"$HERE\"\nexec \"$HERE\"/" + m.ExeName + " " + m.LaunchArgs + " \"$@\"\n"
+	if m.LaunchArgs == "" {
+		apprun = "#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\ncd \"$HERE\"\nexec \"$HERE\"/" + m.ExeName + " \"$@\"\n"
+	}
 	if err := os.WriteFile(filepath.Join(appdir, "AppRun"), []byte(apprun), 0o755); err != nil {
 		return "", err
 	}
@@ -179,7 +182,7 @@ else echo "ERROR: necesitas 7-Zip (7zz/7z/7za) para descomprimir."; exit 1; fi
 # launcher en el PATH + entrada de escritorio
 BIN="$PREFIX/bin"
 mkdir -p "$BIN"
-printf '#!/bin/sh\nexec "%s/taurin" "$@"\n' "$DEST" > "$BIN/` + m.Name + `"
+printf '#!/bin/sh\ncd "%s/` + m.Name + `"\nexec ./%s "$@"\n' "$DEST" "` + m.ExeName + `" > "$BIN/` + m.Name + `"
 chmod +x "$BIN/` + m.Name + `"
 
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -189,7 +192,7 @@ cat > "$APPS/` + m.Name + `.desktop" <<EOF2
 Type=Application
 Name=` + m.Title + `
 Exec=` + m.Name + `
-Path=$DEST
+Path=$DEST/` + m.Name + `
 Icon=` + m.Name + `
 Terminal=false
 Categories=Game;
@@ -218,7 +221,7 @@ func InstallLocal(gameDir string, m Meta, prefix string) (string, error) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return "", err
 	}
-	launcher := "#!/bin/sh\nexec \"" + filepath.Join(dest, "taurin") + "\" \"$@\"\n"
+	launcher := "#!/bin/sh\nexec \"" + filepath.Join(dest, m.ExeName) + "\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, m.Name), []byte(launcher), 0o755); err != nil {
 		return "", err
 	}
@@ -232,7 +235,7 @@ func InstallLocal(gameDir string, m Meta, prefix string) (string, error) {
 		return dest, nil // best effort
 	}
 	desktop := "[Desktop Entry]\nType=Application\nName=" + m.Title +
-		"\nExec=" + m.Name + "\nPath=" + dest + "\nIcon=" + m.Name +
+		"\nExec=" + m.Name + "\nPath=" + filepath.Join(dest, m.Name) + "\nIcon=" + m.Name +
 		"\nTerminal=false\nCategories=Game;\n"
 	_ = os.WriteFile(filepath.Join(apps, m.Name+".desktop"), []byte(desktop), 0o644)
 	_ = exec.Command("update-desktop-database", apps).Run()

@@ -126,6 +126,15 @@ func (o Options) emitWarn(detail string) {
 func Run(ctx context.Context, o Options) (*Result, error) {
 	res := &Result{}
 
+	// OutputDir absoluto desde el inicio: la GUI/TUI pueden lanzarse con
+	// cualquier cwd y las rutas de artefactos reportadas (GUI/MCP) deben
+	// ser completas; también estabiliza os.Rename de artefactos.
+	if o.OutputDir != "" {
+		if abs, err := filepath.Abs(o.OutputDir); err == nil {
+			o.OutputDir = abs
+		}
+	}
+
 	// 1) detect
 	o.emit("detect", "detectando proyecto…", 0.02)
 	proj, err := mvproject.Detect(o.ProjectPath)
@@ -233,29 +242,34 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	// .wav→.ogg literal rewriter sees the final state of audio/.
 	if o.Cfg.Audio.Enabled {
 		o.emit("audio", "convirtiendo audio WAV a OGG Opus…", 0.48)
-		enc, err := audioconv.Find()
-		if err != nil {
-			o.emitWarn("audio: " + err.Error() + " — paso omitido")
-		} else {
-			results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false)
+			enc, err := audioconv.Find()
 			if err != nil {
-				return nil, err
-			}
-			sum := &AudioSummary{}
-			for _, r := range results {
-				if r.Err != nil {
-					sum.Failed++
-					o.emitWarn("audio: " + r.Err.Error())
-					continue
+				o.emitWarn("audio: " + err.Error() + " — paso omitido")
+			} else {
+				results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false)
+				if err != nil {
+					// no abortar todo el build por un WAV problemático:
+					// degradar a warning como el paso AVIF
+					o.emitWarn("audio: " + err.Error())
 				}
-				sum.Converted++
-				sum.OrigBytes += r.OrigBytes
-				sum.OpusBytes += r.NewBytes
+				sum := &AudioSummary{}
+				for _, r := range results {
+					if r.Err != nil {
+						sum.Failed++
+						o.emitWarn("audio: " + r.Err.Error())
+						continue
+					}
+					if r.Skipped {
+						continue
+					}
+					sum.Converted++
+					sum.OrigBytes += r.OrigBytes
+					sum.OpusBytes += r.NewBytes
+				}
+				res.Audio = sum
+				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
+					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
 			}
-			res.Audio = sum
-			o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
-				sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
-		}
 	}
 
 	// 5) reference rewrite
@@ -381,7 +395,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	po := packager.Options{
 		Platform:         o.Platform,
 		Engine:           engine,
-		GameTitle:        proj.Title,
+		GameTitle:        san, // con sufijo de variante: cada build nombra su propio dir/7z
 		CompressionLevel: o.Cfg.Package.CompressionLevel(),
 	}
 	if rt != nil {
@@ -413,6 +427,11 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		Version:     "1.0.0",
 		ExeName:     taurinrt.ExeNameFor(o.Platform, engine),
 		Description: proj.Title + " (RPG Maker MV, runtime taurin " + engine + ")",
+	}
+	if rt != nil {
+		// flags del engine (cef añade --url=file://www/…): AppRun y el
+		// launcher del .deb los necesitan para que la URL resuelva
+		meta.LaunchArgs = strings.Join(rt.LaunchArgs(), " ")
 	}
 	if o.Variant != "" {
 		meta.Title = proj.Title + " [" + o.Variant + "]"
@@ -504,9 +523,14 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		}
 	}
 
-	// install.sh junto al 7z (linux)
+	// install.sh junto al 7z (linux); con variante lleva sufijo para no
+	// sobrescribir el install.sh de la build base
 	if o.Platform == "linux" && want("portable") {
-		sh := filepath.Join(o.OutputDir, "install.sh")
+		shName := "install.sh"
+		if o.Variant != "" {
+			shName = "install-" + o.Variant + ".sh"
+		}
+		sh := filepath.Join(o.OutputDir, shName)
 		if err := os.WriteFile(sh, []byte(installer.RenderInstallSh(meta)), 0o755); err != nil {
 			return nil, err
 		}

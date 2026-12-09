@@ -28,11 +28,11 @@ Uso:
   mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
   mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
   mvforge audio    -project DIR     solo convierte audio WAV/M4A a OGG Opus (staging)
-  mvforge decrypt  -project DIR [-key HEX] [-remove] [-update-system false]
+  mvforge decrypt  -project DIR [-key HEX] [-remove] [-update-system=false]
                    descifra los assets RPG Maker MV: rpgmvp/rpgmvo/rpgmvm →
                    png/ogg/m4a con la clave de data/System.json; deja los
                    assets en claro y baja hasEncryptedImages/hasEncryptedAudio
-  mvforge encrypt  -project DIR [-key HEX] [-remove] [-update-system false]
+  mvforge encrypt  -project DIR [-key HEX] [-remove] [-update-system=false]
                    cifra los assets planos (png/ogg/m4a) al formato RPG Maker
                    MV: rpgmvp/rpgmvo/rpgmvm
   mvforge loc      extract -project DIR [-out FILE]

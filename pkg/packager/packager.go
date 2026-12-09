@@ -178,6 +178,11 @@ func Compress7z(gameDir string, level int) (string, error) {
 	parent := filepath.Dir(gameDir)
 	name := filepath.Base(gameDir)
 	out := filepath.Join(parent, name+".7z")
+	// absoluta: el comando corre con cmd.Dir=parent y una ruta relativa no
+	// resolvería desde allí (mismo fix que CompressZip)
+	if abs, err := filepath.Abs(out); err == nil {
+		out = abs
+	}
 	os.Remove(out)
 
 	args := []string{"a", "-t7z",
