@@ -71,6 +71,11 @@ func Find7zz() (string, error) {
 	for _, r := range roots {
 		p := filepath.Join(r, "7zz", name)
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			// absoluta: los comandos corren con cmd.Dir distinto al del
+			// proceso, y una ruta relativa no resolvería desde allí
+			if abs, err := filepath.Abs(p); err == nil {
+				return abs, nil
+			}
 			return p, nil
 		}
 	}

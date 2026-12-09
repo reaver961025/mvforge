@@ -82,6 +82,11 @@ func Find(goos, goarch string) (*Binary, error) {
 
 	for _, r := range roots {
 		dir := filepath.Join(r, "avifenc", plat)
+		// absoluta: en windows el comando corre con cmd.Dir=b.Dir y una
+		// ruta relativa no resolvería desde el nuevo cwd
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
 		exe := filepath.Join(dir, name)
 		if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() {
 			return &Binary{Dir: dir, GOOS: goos, GOArch: goarch}, nil

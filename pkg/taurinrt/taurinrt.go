@@ -83,6 +83,11 @@ func FindEngine(platform, engine string) (*Runtime, error) {
 		dir := filepath.Join(r, "taurin-bin", platform)
 		exe := filepath.Join(dir, ExeNameFor(platform, engine))
 		if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() {
+			// absoluta: el pipeline puede cambiar de cwd (packager usa
+			// cmd.Dir) y una raíz relativa dejaría de resolver
+			if abs, err := filepath.Abs(dir); err == nil {
+				dir = abs
+			}
 			return &Runtime{Platform: platform, Dir: dir, Engine: engine}, nil
 		}
 	}

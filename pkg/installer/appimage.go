@@ -50,6 +50,11 @@ func FindMksquashfs() (string, error) {
 		dir := filepath.Join(r, "squashfs", "linux-amd64")
 		p := filepath.Join(dir, "mksquashfs")
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			// absoluta: mksquashfs se ejecuta con cmd.Dir propio y una
+			// ruta relativa no resolvería desde allí
+			if abs, err := filepath.Abs(p); err == nil {
+				return abs, nil
+			}
 			return p, nil
 		}
 	}

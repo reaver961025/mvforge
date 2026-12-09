@@ -76,6 +76,11 @@ func FindFor(goos string) (*Encoder, error) {
 				if strings.HasPrefix(cand, "ffmpeg") {
 					kind = "ffmpeg"
 				}
+				// absoluta: los builds en paralelo y los comandos con
+				// cmd.Dir propio no resolverían una ruta relativa
+				if abs, err := filepath.Abs(p); err == nil {
+					p = abs
+				}
 				return &Encoder{Kind: kind, Path: p}, nil
 			}
 		}
