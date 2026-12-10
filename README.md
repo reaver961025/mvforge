@@ -74,7 +74,10 @@ Novedades v0.11.0: **taurin-cef real para Linux y Windows — Chromium embebido 
   (Los antiguos `build_taurin_cef_*.sh` dependían de una feature
   `runtime-cef` que no existe en upstream; se eliminaron.)
 - Verificado con sonda bajo Xvfb contra el layout real del release:
-  `--url=file://www/index.html` carga el juego, el XHR a `data/*.json`
+  el lanzador generado carga el juego con la URL absoluta en runtime
+  (`--url="file://$PWD/www/index.html"` — en una URL file:// la ruta debe
+  ser absoluta, tres barras; `file://www/…` significaría "host www" y
+  Chromium la rechaza con ERR_INVALID_URL), el XHR a `data/*.json`
   funciona con `--allow-universal-access-from-files` (el patrón MV), AVIF
   se decodifica nativo (Chromium) y `localStorage` persiste entre
   ejecuciones (guardados OK).
