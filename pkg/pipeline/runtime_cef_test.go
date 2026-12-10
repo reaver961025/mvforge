@@ -148,10 +148,14 @@ func TestRunRuntimeCef(t *testing.T) {
 	if launcherPath == "" {
 		t.Fatal("release cef sin start.sh")
 	}
-	for _, want := range []string{"--url=file://www/index.html", "--no-sandbox", "--allow-universal-access-from-files", "taurin-cef"} {
+	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `--url="file://$PWD/www/index.html"`, "taurin-cef"} {
 		if !strings.Contains(string(launcher), want) {
 			t.Errorf("start.sh cef sin %q: %s", want, launcher)
 		}
+	}
+	// la URL rota del reporte ERR_INVALID_URL no debe volver (host www)
+	if strings.Contains(string(launcher), "file://www/") {
+		t.Errorf("start.sh cef con la URL rota file://www/: %s", launcher)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(launcherPath), "taurin-cef")); err != nil {
 		t.Errorf("release cef sin ejecutable taurin-cef: %v", err)

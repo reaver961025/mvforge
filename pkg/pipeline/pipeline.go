@@ -467,8 +467,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		Description: proj.Title + " (RPG Maker MV, runtime taurin " + engine + ")",
 	}
 	if rt != nil {
-		// flags del engine (cef añade --url=file://www/…): AppRun y el
-		// launcher del .deb los necesitan para que la URL resuelva
+		// flags del engine (cef añade --url="file://$PWD/www/index.html"):
+		// AppRun y el launcher del .deb los necesitan para que la URL
+		// resuelva (ambos hacen cd al directorio del juego antes del exec)
 		meta.LaunchArgs = strings.Join(rt.LaunchArgs(), " ")
 	}
 	if o.Variant != "" {

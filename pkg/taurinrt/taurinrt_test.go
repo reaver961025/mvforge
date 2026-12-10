@@ -131,3 +131,60 @@ func TestInstallCefCopiesBundle(t *testing.T) {
 		}
 	}
 }
+
+// TestLaunchArgsURLAbsoluta reproduce el bug del reporte ERR_INVALID_URL:
+// el launch anterior emitía --url=file://www/index.html — en una URL
+// file:// lo que sigue a file:// es el HOST, no la ruta, y Chromium
+// rechaza la URL. Los args deben construir file:///<ruta-absoluta> en
+// runtime ($PWD en sh; %GAMEDIR% con barras / en el .bat) y jamás contener
+// la forma rota file://www/.
+func TestLaunchArgsURLAbsoluta(t *testing.T) {
+	cefSh := Runtime{Platform: "linux", Engine: EngineCef}
+	args := cefSh.LaunchArgs()
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `--url="file://$PWD/www/index.html"`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("cef/linux LaunchArgs sin %q: %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, "file://www/") {
+		t.Errorf("cef/linux LaunchArgs con la URL rota file://www/: %q", joined)
+	}
+
+	// start.sh: URL absoluta en runtime + cd con || exit 1
+	sh := cefSh.LauncherScript("taurin-cef")
+	for _, want := range []string{`cd "$(dirname "$0")" || exit 1`, `exec ./taurin-cef --no-sandbox --allow-universal-access-from-files --url="file://$PWD/www/index.html" "$@"`} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("start.sh cef sin %q:\n%s", want, sh)
+		}
+	}
+	if strings.Contains(sh, "file://www/") {
+		t.Errorf("start.sh cef con la URL rota file://www/:\n%s", sh)
+	}
+
+	// start.bat (windows): %~dp0 acaba en barra invertida; la URL requiere
+	// barras / — GAMEDIR normalizada + set previo
+	cefBat := Runtime{Platform: "windows", Engine: EngineCef}
+	bat := cefBat.LauncherScript("taurin-cef.exe")
+	for _, want := range []string{`set "GAMEDIR=%~dp0"`, `--url="file:///%GAMEDIR:\=/%www/index.html"`, `taurin-cef.exe`} {
+		if !strings.Contains(bat, want) {
+			t.Errorf("start.bat cef sin %q:\n%s", want, bat)
+		}
+	}
+	if strings.Contains(bat, "file://www/") {
+		t.Errorf("start.bat cef con la URL rota file://www/:\n%s", bat)
+	}
+
+	// wry: sin flags y sin cambios en los lanzadores
+	wrySh := Runtime{Platform: "linux", Engine: EngineWry}
+	if got := wrySh.LaunchArgs(); got != nil {
+		t.Errorf("wry con flags: %q", got)
+	}
+	if strings.Contains(wrySh.LauncherScript("taurin"), "--url") {
+		t.Error("wry: start.sh no debe llevar --url")
+	}
+	wryBat := Runtime{Platform: "windows", Engine: EngineWry}
+	if strings.Contains(wryBat.LauncherScript("taurin.exe"), "GAMEDIR") {
+		t.Error("wry: start.bat no debe definir GAMEDIR")
+	}
+}

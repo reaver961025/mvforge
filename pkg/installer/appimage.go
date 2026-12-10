@@ -182,7 +182,9 @@ else echo "ERROR: necesitas 7-Zip (7zz/7z/7za) para descomprimir."; exit 1; fi
 # launcher en el PATH + entrada de escritorio
 BIN="$PREFIX/bin"
 mkdir -p "$BIN"
-printf '#!/bin/sh\ncd "%s/` + m.Name + `"\nexec ./%s "$@"\n' "$DEST" "` + m.ExeName + `" > "$BIN/` + m.Name + `"
+# el ejecutable se lanza via start.sh del release: es el que construye la
+# URL file:// absoluta del juego (engine cef necesita --url=file://$PWD/...)
+printf '#!/bin/sh\nexec "%s/` + m.Name + `/start.sh" "$@"\n' "$DEST" > "$BIN/` + m.Name + `"
 chmod +x "$BIN/` + m.Name + `"
 
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -221,7 +223,9 @@ func InstallLocal(gameDir string, m Meta, prefix string) (string, error) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return "", err
 	}
-	launcher := "#!/bin/sh\nexec \"" + filepath.Join(dest, m.ExeName) + "\" \"$@\"\n"
+	// el ejecutable se lanza via start.sh del release: es el que construye
+	// la URL file:// absoluta del juego (engine cef necesita --url)
+	launcher := "#!/bin/sh\nexec \"" + filepath.Join(dest, "start.sh") + "\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, m.Name), []byte(launcher), 0o755); err != nil {
 		return "", err
 	}
@@ -234,8 +238,10 @@ func InstallLocal(gameDir string, m Meta, prefix string) (string, error) {
 	if err := os.MkdirAll(apps, 0o755); err != nil {
 		return dest, nil // best effort
 	}
+	// Path=dest: el cwd del juego es la raíz del release (donde viven el
+	// ejecutable y www/) — no dest/<Name>
 	desktop := "[Desktop Entry]\nType=Application\nName=" + m.Title +
-		"\nExec=" + m.Name + "\nPath=" + filepath.Join(dest, m.Name) + "\nIcon=" + m.Name +
+		"\nExec=" + m.Name + "\nPath=" + dest + "\nIcon=" + m.Name +
 		"\nTerminal=false\nCategories=Game;\n"
 	_ = os.WriteFile(filepath.Join(apps, m.Name+".desktop"), []byte(desktop), 0o644)
 	_ = exec.Command("update-desktop-database", apps).Run()

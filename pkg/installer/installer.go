@@ -30,10 +30,11 @@ type Meta struct {
 	Version     string
 	ExeName     string // launcher name inside the payload ("taurin"/"taurin.exe" or renamed)
 	Description string
-	// LaunchArgs son los flags del runtime (p. ej. los del engine cef);
-	// vacío = sin flags (engine wry). Los usan AppRun del AppImage y el
-	// launcher del .deb para que --url=file://www/... resuelva desde el
-	// directorio del juego.
+	// LaunchArgs son los flags del runtime (p. ej. los del engine cef con
+	// --url="file://$PWD/www/index.html"); vacío = sin flags (engine wry).
+	// Los usan AppRun del AppImage y el launcher del .deb para que la URL
+	// resuelva desde el directorio del juego (ambos hacen cd antes del
+	// exec, así que $PWD es el directorio del juego).
 	LaunchArgs string
 }
 
@@ -131,11 +132,23 @@ func renderWindowsSetup(m Meta) string {
 	name := m.Name
 	// título apto para PowerShell de una comilla simple: '' = '
 	title := strings.ReplaceAll(m.Title, "'", "''")
+	// engine cef: cefsimple sin --url abre su página por defecto (no el
+	// juego). Los accesos directos llevan los flags con la URL absoluta
+	// del directorio instalado (DSTURL = DST con barras /, requisito de
+	// una file:// válida — file://host/ruta significa "host").
+	argsLine := ""
+	if m.LaunchArgs != "" {
+		argsLine = " $lnk.Arguments = '--no-sandbox --allow-universal-access-from-files --url=\"file:///%DSTURL%/www/index.html\"';"
+	}
+	urlSet := ""
+	if m.LaunchArgs != "" {
+		urlSet = "set \"DSTURL=%DST:\\=/%\"\n"
+	}
 	return `@echo off
 setlocal EnableExtensions
 set "SRC=%~dp0"
 set "DST=%LOCALAPPDATA%\Programs\` + name + `"
-set "TITLE=` + m.Title + `"
+` + urlSet + `set "TITLE=` + m.Title + `"
 
 echo Instalando %TITLE% ...
 if not exist "%DST%" mkdir "%DST%"
@@ -144,11 +157,11 @@ if errorlevel 8 goto :err
 
 rem --- acceso directo en el escritorio ---
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
- "$ws = New-Object -ComObject WScript.Shell; $lnk = $ws.CreateShortcut([IO.Path]::Combine($ws.SpecialFolders['Desktop'], '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
+ "$ws = New-Object -ComObject WScript.Shell; $lnk = $ws.CreateShortcut([IO.Path]::Combine($ws.SpecialFolders['Desktop'], '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%';` + argsLine + ` $lnk.Save()"
 
 rem --- acceso directo en el menu inicio ---
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
- "$ws = New-Object -ComObject WScript.Shell; $dir = [IO.Path]::Combine($ws.SpecialFolders['Programs'], '` + title + `'); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $lnk = $ws.CreateShortcut([IO.Path]::Combine($dir, '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%'; $lnk.Save()"
+ "$ws = New-Object -ComObject WScript.Shell; $dir = [IO.Path]::Combine($ws.SpecialFolders['Programs'], '` + title + `'); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $lnk = $ws.CreateShortcut([IO.Path]::Combine($dir, '` + title + `.lnk')); $lnk.TargetPath = '%DST%\` + m.ExeName + `'; $lnk.WorkingDirectory = '%DST%';` + argsLine + ` $lnk.Save()"
 
 rem --- registro para desinstalar ---
 set "SW=HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\` + name + `"

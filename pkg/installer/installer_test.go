@@ -236,3 +236,96 @@ func run7z(seven string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+var cefMeta = installer.Meta{
+	Name:        "Mini_Quest",
+	Title:       "Mini Quest",
+	Version:     "1.0.0",
+	ExeName:     "taurin-cef",
+	Description: "juego de prueba",
+	// flags tal como los genera pipeline.go (rt.LaunchArgs())
+	LaunchArgs: `--no-sandbox --allow-universal-access-from-files --url="file://$PWD/www/index.html"`,
+}
+
+// TestBuildDebCefLaunchArgs verifica que el launcher /usr/bin/<name> del
+// .deb lleva los flags cef con la URL absoluta ($PWD tras el cd al
+// directorio instalado) y no la forma rota file://www/ del reporte
+// ERR_INVALID_URL.
+func TestBuildDebCefLaunchArgs(t *testing.T) {
+	dir := staged(t)
+	out := filepath.Join(t.TempDir(), "mini.deb")
+	if _, err := installer.BuildDeb(dir, cefMeta, out); err != nil {
+		t.Fatalf("BuildDeb: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iz := bytes.Index(b, []byte("data.tar.gz/"))
+	iz = bytes.Index(b[iz+16:], []byte("\x1f\x8b")) + iz + 16
+	gz, err := gzip.NewReader(bytes.NewReader(b[iz:]))
+	if err != nil {
+		t.Fatalf("data.gz: %v", err)
+	}
+	tr := tar.NewReader(gz)
+	var launcher string
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if strings.HasSuffix(hdr.Name, "usr/bin/Mini_Quest") {
+			buf := &bytes.Buffer{}
+			buf.ReadFrom(tr)
+			launcher = buf.String()
+		}
+	}
+	if launcher == "" {
+		t.Fatal("deb sin launcher usr/bin/Mini_Quest")
+	}
+	for _, want := range []string{"cd /opt/Mini_Quest/Mini_Quest", `--url="file://$PWD/www/index.html"`} {
+		if !strings.Contains(launcher, want) {
+			t.Errorf("launcher .deb sin %q:\n%s", want, launcher)
+		}
+	}
+	if strings.Contains(launcher, "file://www/") {
+		t.Errorf("launcher .deb con la URL rota file://www/:\n%s", launcher)
+	}
+}
+
+// TestInstallLocalCefUsesStartSh: el launcher de ~/.local/bin debe invocar
+// el start.sh del release (que construye la URL file:// absoluta), no el
+// ejecutable directamente; el Path= del .desktop es la raíz del release.
+func TestInstallLocalCefUsesStartSh(t *testing.T) {
+	dir := staged(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	dest, err := installer.InstallLocal(dir, cefMeta, filepath.Join(home, ".local"))
+	if err != nil {
+		t.Fatalf("InstallLocal: %v", err)
+	}
+	launcher, err := os.ReadFile(filepath.Join(home, ".local", "bin", "Mini_Quest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(launcher), filepath.Join(dest, "start.sh")) {
+		t.Errorf("launcher no invoca start.sh:\n%s", launcher)
+	}
+	desktop, err := os.ReadFile(filepath.Join(home, ".local", "share", "applications", "Mini_Quest.desktop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(desktop), "Path="+dest+"\n") {
+		t.Errorf(".desktop con Path distinto de la raíz del release:\n%s", desktop)
+	}
+}
+
+// TestRenderInstallShCefUsesStartSh: install.sh también lanza via start.sh
+// (con cd propio del release), no construye una --url aparte.
+func TestRenderInstallShCefUsesStartSh(t *testing.T) {
+	s := installer.RenderInstallSh(cefMeta)
+	if !strings.Contains(s, "start.sh") {
+		t.Errorf("install.sh sin start.sh:\n%s", s)
+	}
+}

@@ -75,11 +75,17 @@ func TestStageLaunchersCef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--url=file://www/index.html", "--no-sandbox", "--allow-universal-access-from-files"} {
+	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `--url="file://$PWD/www/index.html"`} {
 		if !strings.Contains(string(sh), want) {
 			t.Errorf("start.sh sin %q: %s", want, sh)
 		}
 	}
+	// la URL rota del reporte ERR_INVALID_URL no debe volver a emitirse:
+	// file://www/… significa "host www", no una ruta
+	if strings.Contains(string(sh), "file://www/") {
+		t.Errorf("start.sh con la URL rota file://www/: %s", sh)
+	}
+
 	// wry: el mismo Stage con engine wry no lleva switches
 	gameDir2, err := packager.Stage(filepath.Join(t.TempDir(), "rel2"), m.Root, packager.Options{
 		Platform:  "linux",
@@ -91,5 +97,32 @@ func TestStageLaunchersCef(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(gameDir2, "taurin")); err != nil {
 			t.Errorf("release wry sin taurin: %v", err)
 		}
+	}
+
+	// windows/cef: start.bat con la URL absoluta a partir de %~dp0
+	// normalizada (barras /), no la forma rota
+	winBin := filepath.Join(tmp, "taurin-bin", "windows")
+	os.MkdirAll(winBin, 0o755)
+	os.WriteFile(filepath.Join(winBin, "taurin-cef.exe"), []byte("MZ"), 0o755)
+	gameDir3, err := packager.Stage(filepath.Join(t.TempDir(), "rel3"), m.Root, packager.Options{
+		Platform:  "windows",
+		Engine:     "cef",
+		GameTitle:  "Mi Juego",
+		RuntimeExe: filepath.Join(winBin, "taurin-cef.exe"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bat, err := os.ReadFile(filepath.Join(gameDir3, "start.bat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `set "GAMEDIR=%~dp0"`, `--url="file:///%GAMEDIR:\=/%www/index.html"`} {
+		if !strings.Contains(string(bat), want) {
+			t.Errorf("start.bat sin %q: %s", want, bat)
+		}
+	}
+	if strings.Contains(string(bat), "file://www/") {
+		t.Errorf("start.bat con la URL rota file://www/: %s", bat)
 	}
 }

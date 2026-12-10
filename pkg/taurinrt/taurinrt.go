@@ -220,16 +220,33 @@ func (r *Runtime) SHA256() (string, error) {
 
 // LaunchArgs returns the flags a launcher (start.sh/start.bat, .deb
 // wrapper, desktop entry) must pass to the runtime executable.
+//
+// La URL file:// lleva la ruta ABSOLUTA del juego en runtime: en una URL
+// file:// lo que sigue a file:// se interpreta como host, no como ruta —
+// file://www/index.html significa "host www" y Chromium la rechaza con
+// ERR_INVALID_URL (la forma correcta es file:///<ruta-absoluta>, tres
+// barras). Todos los consumidores sh (start.sh, AppRun, .deb) hacen cd al
+// directorio del juego antes del exec, así que $PWD ya es el directorio del
+// juego al expandirse; el .bat usa %GAMEDIR% (LauncherScript lo define a
+// partir de %~dp0, con las barras normalizadas a /). Rutas relativas del
+// staging jamás: el pack se descomprime donde quiera el jugador.
 func (r *Runtime) LaunchArgs() []string {
 	if r.Engine != EngineCef {
 		return nil
 	}
 	// cefsimple/cefclient: cargar file:// de www/ y dejar que el juego lea
 	// data/*.json, img/ y audio/ por XHR desde file:// (el patrón MV).
+	if r.Platform == "windows" {
+		return []string{
+			"--no-sandbox",
+			"--allow-universal-access-from-files",
+			`--url="file:///%GAMEDIR:\=/%www/index.html"`,
+		}
+	}
 	return []string{
 		"--no-sandbox",
 		"--allow-universal-access-from-files",
-		"--url=file://www/index.html",
+		`--url="file://$PWD/www/index.html"`,
 	}
 }
 
@@ -238,7 +255,14 @@ func (r *Runtime) LaunchArgs() []string {
 func (r *Runtime) LauncherScript(exeFile string) string {
 	args := strings.Join(r.LaunchArgs(), " ")
 	if r.Platform == "linux" {
-		return "#!/bin/sh\n# Lanzador generado por mvforge — runtime " + r.Engine + "\ncd \"$(dirname \"$0\")\"\nexec ./" + exeFile + " " + args + " \"$@\"\n"
+		// || exit 1: si el cd falla, $PWD apuntaría a otro sitio y la URL
+		// file://$PWD/... sería falsa — mejor no arrancar.
+		return "#!/bin/sh\n# Lanzador generado por mvforge — runtime " + r.Engine + "\ncd \"$(dirname \"$0\")\" || exit 1\nexec ./" + exeFile + " " + args + " \"$@\"\n"
+	}
+	// windows: la URL del engine referencia %GAMEDIR% (barras / para que
+	// la file:// sea válida), definido a partir de %~dp0.
+	if strings.Contains(args, "%GAMEDIR") {
+		return "@echo off\nrem Lanzador generado por mvforge - runtime " + r.Engine + "\nsetlocal\ncd /d \"%~dp0\"\nset \"GAMEDIR=%~dp0\"\n" + exeFile + " " + args + " %*\nendlocal\n"
 	}
 	return "@echo off\nrem Lanzador generado por mvforge - runtime " + r.Engine + "\nsetlocal\ncd /d \"%~dp0\"\n" + exeFile + " " + args + " %*\nendlocal\n"
 }
