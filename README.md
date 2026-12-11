@@ -15,8 +15,8 @@ squashfs): no hay descargas ni compilaciones posteriores.
 **Linux** (glibc ≤ 2.34, Ubuntu 22.04+):
 
 ```sh
-curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.0-linux/mvforge-v0.12.0-linux-amd64.zip
-mkdir -p ~/apps && unzip mvforge-v0.12.0-linux-amd64.zip -d ~/apps/
+curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.2-linux/mvforge-v0.12.2-linux-amd64.zip
+mkdir -p ~/apps && unzip mvforge-v0.12.2-linux-amd64.zip -d ~/apps/
 chmod +x ~/apps/mvforge/mvforge ~/apps/mvforge/mvforge-gui
 # opcional: enlazar al PATH
 sudo ln -s ~/apps/mvforge/mvforge /usr/local/bin/mvforge
@@ -25,7 +25,7 @@ sudo ln -s ~/apps/mvforge/mvforge-gui /usr/local/bin/mvforge-gui
 mvforge doctor -project /ruta/al/juego
 ```
 
-**Windows**: descomprimir `mvforge-v0.12.0-windows-amd64.zip` donde quieras y
+**Windows**: descomprimir `mvforge-v0.12.2-windows-amd64.zip` donde quieras y
 ejecutar `mvforge.exe` / `mvforge-gui.exe`. Sin instalación ni permisos.
 
 Importante:

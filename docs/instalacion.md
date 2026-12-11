@@ -13,7 +13,7 @@ después.
 | Linux | glibc ≤ 2.34 como objetivo (compilado para Ubuntu 22.04+). El runtime `wry` de los juegos necesita WebKitGTK 4.1 en la máquina del jugador; el propio mvforge solo necesita lo que trae el zip. |
 | Windows | Windows 10/11 x64. El runtime `wry` usa WebView2 (incluido en Windows 10+). |
 
-Para **compilar desde el código** (opcional): Go 1.22+ y `go build -mod=vendor
+Para **compilar desde el código** (opcional): Go 1.27+ y `go build -mod=vendor
 ./cmd/mvforge` — el repo trae todas las dependencias en `vendor/` y todos los
 binarios de terceros en `third_party/`, funciona sin red.
 
@@ -21,11 +21,11 @@ binarios de terceros en `third_party/`, funciona sin red.
 
 ```sh
 # 1. Descargar el zip del release (o desde la página de Releases del repo)
-curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.0-linux/mvforge-v0.12.0-linux-amd64.zip
+curl -LO https://github.com/reaver961025/mvforge/releases/download/v0.12.2-linux/mvforge-v0.12.2-linux-amd64.zip
 
 # 2. Descomprimir donde quieras tenerlo
 mkdir -p ~/apps
-unzip mvforge-v0.12.0-linux-amd64.zip -d ~/apps/
+unzip mvforge-v0.12.2-linux-amd64.zip -d ~/apps/
 
 # 3. Dar permisos de ejecución
 chmod +x ~/apps/mvforge/mvforge ~/apps/mvforge/mvforge-gui
@@ -41,7 +41,7 @@ mvforge doctor -project /ruta/a/tu/juego
 
 ## Windows
 
-1. Descarga `mvforge-v0.12.0-windows-amd64.zip` desde la página de Releases.
+1. Descarga `mvforge-v0.12.2-windows-amd64.zip` desde la página de Releases.
 2. Descomprímelo donde quieras (p. ej. `C:\apps\mvforge`).
 3. Ejecuta `mvforge.exe` (CLI) o `mvforge-gui.exe` (interfaz gráfica).
 
