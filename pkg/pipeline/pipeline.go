@@ -467,10 +467,20 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		Description: proj.Title + " (RPG Maker MV, runtime taurin " + engine + ")",
 	}
 	if rt != nil {
-		// flags del engine (cef añade --url="file://$PWD/www/index.html"):
-		// AppRun y el launcher del .deb los necesitan para que la URL
-		// resuelva (ambos hacen cd al directorio del juego antes del exec)
+		// flags del engine (cef añade --url="file://$PWD/www/index.html" y
+		// --cache-path="…/userdata"): AppRun y el launcher del .deb los
+		// necesitan para que la URL resuelva (ambos hacen cd al directorio
+		// del juego antes del exec)
 		meta.LaunchArgs = strings.Join(rt.LaunchArgs(), " ")
+		if engine == taurinrt.EngineCef {
+			// el launcher cef (cefclient en windows) abre su ventana a
+			// 800x600 fijos; la preferencia cefclient.window_restore
+			// pre-sembrada con la resolución del juego (package.json) hace
+			// que la ventana se abra al tamaño correcto
+			if err := taurinrt.SeedCefWindowPrefs(stagedGame, proj.Width, proj.Height); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if o.Variant != "" {
 		meta.Title = proj.Title + " [" + o.Variant + "]"

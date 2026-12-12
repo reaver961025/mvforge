@@ -30,18 +30,23 @@ func TestRegistryShape(t *testing.T) {
 }
 
 func TestSelectDefaultsAndOptIn(t *testing.T) {
-	// por defecto solo errlog
+	// siempre-on (resolution) + errlog con su switch legacy
 	sel := patches.Select(true, nil)
-	if len(sel) != 1 || sel[0].ID != "errlog" {
+	if len(sel) != 2 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" {
 		t.Fatalf("default = %v", ids(sel))
 	}
-	// errlog desactivado + opt-in
-	sel = patches.Select(false, []string{"resolution", "preload", "desconocido"})
+	// resolution es AlwaysOn: aplica aunque errlog esté desactivado y sin opt-in
+	sel = patches.Select(false, nil)
+	if len(sel) != 1 || sel[0].ID != "resolution" {
+		t.Fatalf("always-on = %v", ids(sel))
+	}
+	// opt-in de preload; los IDs desconocidos se ignoran
+	sel = patches.Select(false, []string{"preload", "desconocido"})
 	if got := ids(sel); len(got) != 2 || got[0] != "resolution" || got[1] != "preload" {
 		t.Fatalf("opt-in = %v", got)
 	}
 	// errlog sigue activo si su switch legacy está on y también se lista
-	sel = patches.Select(true, []string{"errlog", "resolution"})
+	sel = patches.Select(true, []string{"errlog"})
 	if len(sel) != 2 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" {
 		t.Fatalf("combinado = %v", ids(sel))
 	}
@@ -70,6 +75,15 @@ func TestApplyResolutionAndPreload(t *testing.T) {
 	}
 	if !strings.Contains(string(resSrc), "mvforge-resolution-style") {
 		t.Errorf("el plugin de resolución no inyecta su estilo")
+	}
+	if !strings.Contains(string(resSrc), "_defaultStretchMode") {
+		t.Errorf("el plugin de resolución no activa el modo stretch del motor")
+	}
+	if !patches.Get("resolution").AlwaysOn {
+		t.Errorf("resolution debía ser AlwaysOn (paridad NW.js: sin el stretch el canvas se recorta)")
+	}
+	if patches.Get("errlog").AlwaysOn {
+		t.Errorf("errlog debía seguir su switch legacy (DefaultOn), no AlwaysOn")
 	}
 
 	// preload: plugin + manifiesto de imágenes

@@ -6,8 +6,8 @@
 // entirely.
 //
 // The registry currently ships: errlog (runtime error logger, default-on via
-// its legacy [error_log] switch), resolution (dynamic resolution scaling via
-// pure CSS) and preload (aggressive background preloading driven by a
+// its legacy [error_log] switch), resolution (NW.js stretch-mode parity,
+// always-on) and preload (aggressive background preloading driven by a
 // build-time manifest).
 package patches
 
@@ -24,6 +24,12 @@ type Patch struct {
 	// DefaultOn marks patches whose activation follows their own legacy
 	// config (only errlog today); the rest are opt-in via [patches].
 	DefaultOn bool
+	// AlwaysOn marks patches applied to every build regardless of config
+	// (only resolution today): they fix behavior broken by design in
+	// mvforge's runtimes, not optional extras. There is no way to disable
+	// them from [patches]; the injected plugin file makes the change
+	// explicit and easily inspectable.
+	AlwaysOn bool
 	// Apply injects the patch into the project rooted at root. It must be
 	// idempotent. Returns true when something was written.
 	Apply func(root string) (bool, error)
@@ -55,13 +61,14 @@ func IDs() []string {
 	return out
 }
 
-// Select builds the ordered list of patches to apply: errlog follows its
-// legacy switch; everything else is opt-in through the enabled list.
-// Unknown IDs are skipped (the caller reports them).
+// Select builds the ordered list of patches to apply: always-on patches run
+// on every build, errlog follows its legacy switch and everything else is
+// opt-in through the enabled list. Unknown IDs are skipped (the caller
+// reports them).
 func Select(legacyErrLog bool, enabled []string) []*Patch {
 	on := map[string]bool{}
 	for _, p := range Registry {
-		if p.DefaultOn && legacyErrLog {
+		if p.AlwaysOn || (p.DefaultOn && legacyErrLog) {
 			on[p.ID] = true
 		}
 	}

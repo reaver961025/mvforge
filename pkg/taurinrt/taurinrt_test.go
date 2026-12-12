@@ -1,10 +1,12 @@
 package taurinrt
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mkThirdParty creates a third_party tree with runtime binaries for the
@@ -142,7 +144,7 @@ func TestLaunchArgsURLAbsoluta(t *testing.T) {
 	cefSh := Runtime{Platform: "linux", Engine: EngineCef}
 	args := cefSh.LaunchArgs()
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `--url="file://$PWD/www/index.html"`} {
+	for _, want := range []string{"--no-sandbox", "--allow-universal-access-from-files", `--cache-path="$PWD/userdata"`, `--url="file://$PWD/www/index.html"`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("cef/linux LaunchArgs sin %q: %q", want, joined)
 		}
@@ -153,7 +155,7 @@ func TestLaunchArgsURLAbsoluta(t *testing.T) {
 
 	// start.sh: URL absoluta en runtime + cd con || exit 1
 	sh := cefSh.LauncherScript("taurin-cef")
-	for _, want := range []string{`cd "$(dirname "$0")" || exit 1`, `exec ./taurin-cef --no-sandbox --allow-universal-access-from-files --url="file://$PWD/www/index.html" "$@"`} {
+	for _, want := range []string{`cd "$(dirname "$0")" || exit 1`, `exec ./taurin-cef --no-sandbox --allow-universal-access-from-files --cache-path="$PWD/userdata" --url="file://$PWD/www/index.html" "$@"`} {
 		if !strings.Contains(sh, want) {
 			t.Errorf("start.sh cef sin %q:\n%s", want, sh)
 		}
@@ -166,7 +168,7 @@ func TestLaunchArgsURLAbsoluta(t *testing.T) {
 	// barras / — GAMEDIR normalizada + set previo
 	cefBat := Runtime{Platform: "windows", Engine: EngineCef}
 	bat := cefBat.LauncherScript("taurin-cef.exe")
-	for _, want := range []string{`set "GAMEDIR=%~dp0"`, `--url="file:///%GAMEDIR:\=/%www/index.html"`, `taurin-cef.exe`} {
+	for _, want := range []string{`set "GAMEDIR=%~dp0"`, `--cache-path="%GAMEDIR%/userdata"`, `--url="file:///%GAMEDIR:\=/%www/index.html"`, `taurin-cef.exe`} {
 		if !strings.Contains(bat, want) {
 			t.Errorf("start.bat cef sin %q:\n%s", want, bat)
 		}
@@ -186,5 +188,49 @@ func TestLaunchArgsURLAbsoluta(t *testing.T) {
 	wryBat := Runtime{Platform: "windows", Engine: EngineWry}
 	if strings.Contains(wryBat.LauncherScript("taurin.exe"), "GAMEDIR") {
 		t.Error("wry: start.bat no debe definir GAMEDIR")
+	}
+}
+
+// TestSeedCefWindowPrefs verifica el seed de la preferencia
+// cefclient.window_restore: cefclient (el launcher cef de windows) abre su
+// ventana a 800x600 fijos y sin ningún switch de tamaño; la única vía sin
+// recompilar es esa preferencia en <userdata>/Local State (el JSON anida la
+// clave punteada porque Chromium parte las rutas de preferencias en objetos).
+func TestSeedCefWindowPrefs(t *testing.T) {
+	dir := t.TempDir()
+	if err := SeedCefWindowPrefs(dir, 816, 624); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "userdata", "Local State"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, want := range []string{`"cefclient"`, `"window_restore"`, `"state":"normal"`, `"w":816`, `"h":624`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("seed sin %q: %s", want, got)
+		}
+	}
+	var parsed map[string]any
+	if json.Unmarshal([]byte(got), &parsed) != nil {
+		t.Errorf("seed no es JSON válido: %s", got)
+	}
+	// idempotente: reescribir con el mismo tamaño no cambia nada
+	st1, _ := os.Stat(filepath.Join(dir, "userdata", "Local State"))
+	time.Sleep(10 * time.Millisecond)
+	if err := SeedCefWindowPrefs(dir, 816, 624); err != nil {
+		t.Fatal(err)
+	}
+	st2, _ := os.Stat(filepath.Join(dir, "userdata", "Local State"))
+	if !st2.ModTime().Equal(st1.ModTime()) {
+		t.Error("el seed reescribió un contenido idéntico (no idempotente)")
+	}
+	// un tamaño distinto sí reescribe
+	if err := SeedCefWindowPrefs(dir, 1280, 720); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(dir, "userdata", "Local State"))
+	if !strings.Contains(string(raw), `"w":1280`) {
+		t.Errorf("el seed no actualizó el tamaño: %s", raw)
 	}
 }

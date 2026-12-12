@@ -16,7 +16,7 @@ proyecto original jamás se modifica:
 6. **Referencias** — el motor se parchea para cargar `.avif`, y los literales
    `"X.png"`→`"X.avif"` / `"X.wav"`→`"X.ogg"` se reescriben en `data/*.json`,
    `js/**` e `index.html`.
-7. **Parches opt-in** — `resolution` (escalado dinámico), `preload` (precarga
+7. **Parches opt-in** — `resolution` (resolución correcta: modo stretch del motor, siempre activo), `preload` (precarga
    agresiva), upgrade de core (RPG-MV-Ace, pixi 5/8).
 8. **Error log** — inyección de `MVForgeErrorLogger.js`: captura errores JS con
    stacktrace completo y escribe `error.log` junto al ejecutable.

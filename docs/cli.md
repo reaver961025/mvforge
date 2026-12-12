@@ -101,7 +101,7 @@ mvforge core check -project DIR                       # versiones declaradas por
 mvforge core upgrade -project DIR -from CORE [-out DIR]  # trasplantar core actualizado (RPG-MV-Ace, pixi 5/8) a una copia
 ```
 
-Parches de motor opt-in del build: `resolution` (escalado dinámico) y `preload`
+Parches de motor opt-in del build: `resolution` (resolución correcta: modo stretch del motor, siempre activo) y `preload`
 (precarga agresiva) — se activan con `patches.enabled` en el `mvforge.toml` o
 desde la GUI/MCP.
 

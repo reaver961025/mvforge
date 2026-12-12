@@ -230,6 +230,15 @@ func (r *Runtime) SHA256() (string, error) {
 // juego al expandirse; el .bat usa %GAMEDIR% (LauncherScript lo define a
 // partir de %~dp0, con las barras normalizadas a /). Rutas relativas del
 // staging jamás: el pack se descomprime donde quiera el jugador.
+//
+// --cache-path apunta a userdata/ dentro del release (SeedCefWindowPrefs
+// deja ahí el "Local State" con la resolución del juego): cefclient lo lee
+// al arrancar y abre la ventana con el tamaño del juego (sus lanzadores
+// oficiales miden 800x600 fijos y no aceptan ningún switch de tamaño —
+// la única vía sin recompilar es la preferencia cefclient.window_restore).
+// Sin cache también se perderían los datos web del juego (localStorage)
+// entre sesiones, así que el flag aporta persistencia además del tamaño.
+// cefsimple (linux) ignora el flag sin daño.
 func (r *Runtime) LaunchArgs() []string {
 	if r.Engine != EngineCef {
 		return nil
@@ -240,14 +249,42 @@ func (r *Runtime) LaunchArgs() []string {
 		return []string{
 			"--no-sandbox",
 			"--allow-universal-access-from-files",
+			`--cache-path="%GAMEDIR%/userdata"`,
 			`--url="file:///%GAMEDIR:\=/%www/index.html"`,
 		}
 	}
 	return []string{
 		"--no-sandbox",
 		"--allow-universal-access-from-files",
+		`--cache-path="$PWD/userdata"`,
 		`--url="file://$PWD/www/index.html"`,
 	}
+}
+
+// SeedCefWindowPrefs writes <releaseDir>/userdata/Local State with the
+// cefclient.window_restore preference (state normal + bounds w×h): the
+// Windows CEF launcher (cefclient) restores those bounds at startup and
+// opens the game window at the game's own resolution instead of its
+// hardcoded 800x600. Clamped to the display work area by cefclient itself.
+// Harmless for launchers without window-restore (cefsimple): an unused
+// preference. The JSON nests "cefclient.window_restore" because Chromium
+// pref stores split dotted key paths into nested objects.
+func SeedCefWindowPrefs(releaseDir string, width, height int) error {
+	dir := filepath.Join(releaseDir, "userdata")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("taurinrt: seed cef window prefs: %w", err)
+	}
+	seed := fmt.Sprintf(`{"cefclient":{"window_restore":{"state":"normal",`+
+		`"bounds":{"x":0,"y":0,"w":%d,"h":%d}}}}`+"\n", width, height)
+	path := filepath.Join(dir, "Local State")
+	prev, err := os.ReadFile(path)
+	if err == nil && string(prev) == seed {
+		return nil // idempotente
+	}
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		return fmt.Errorf("taurinrt: seed cef window prefs: %w", err)
+	}
+	return nil
 }
 
 // LauncherScript renders the platform launcher that starts the installed

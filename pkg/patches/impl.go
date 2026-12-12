@@ -36,18 +36,20 @@ func errlogPatch() *Patch {
 	}
 }
 
-// resolutionPatch is the dynamic resolution scaling patch: pure CSS (pixel
-// art crispness + aspect-preserving letterbox). It overrides no engine
-// function, so it cannot conflict with legacy plugins.
+// resolutionPatch restores NW.js parity for runtimes without Node (cef,
+// wry): it enables the engine's own stretch mode (Graphics scale-to-fit)
+// plus crisp pixel CSS. It overrides no engine function beyond wrapping
+// Graphics._defaultStretchMode, so it cannot conflict with legacy plugins.
 func resolutionPatch() *Patch {
 	return &Patch{
 		ID:          "resolution",
-		Name:        "escalado dinámico de resolución",
-		Description: "Canvas nítido (nearest-neighbor) y letterbox que respeta el aspecto lógico al reescalar. Solo CSS: no anula funciones del motor.",
-		Version:     "1.0.0",
+		Name:        "resolución correcta (modo stretch del motor)",
+		Description: "Paridad NW.js: el canvas escala a la ventana con aspecto preservado (el motor queda en escala fija 1.0 sin Node y se recorta en la ventana del launcher CEF). Pixel crisp incluido.",
+		Version:     "2.0.0",
+		AlwaysOn:    true,
 		Apply: func(root string) (bool, error) {
 			return WritePlugin(root, "MVForgeResolution.js", mustRead("resolution.js"),
-				"MVForgeResolution", "Dynamic resolution scaling, crisp pixels and letterbox (mvforge patch)")
+				"MVForgeResolution", "NW.js stretch-mode parity: scale-to-fit canvas, crisp pixels (mvforge patch)")
 		},
 	}
 }

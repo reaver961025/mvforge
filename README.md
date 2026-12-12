@@ -200,7 +200,14 @@ dos runtimes listos):
   o, si no, con la vendorizada en el repo (ver v0.9.0). mvforge **valida el
   bundle** (lista los archivos que faltan) y lo instala junto al lanzador.
   Elegir cef sin binario/bundle es un **error claro**, nunca un fallback
-  silencioso a wry.
+  silencioso a wry. Desde v0.12.3 el release pre-sembrado
+  `userdata/Local State` (`cefclient.window_restore`) abre la ventana del
+  juego con la resolución de `package.json` en Windows (cefclient) — los
+  lanzadores oficiales de CEF miden 800x600 fijos y no aceptan ningún
+  switch de tamaño; el flag `--cache-path` apunta a ese `userdata/` (que
+  además persiste el localStorage del juego). En Linux (cefsimple, sin
+  ventana restaurable) el parche `resolution` (siempre activo) escala el
+  juego dentro de la ventana con el modo stretch del propio motor.
 - CLI: `mvforge build -runtime wry|cef`; GUI: selector "Runtime de
   escritorio" + campo de distribución CEF; doctor: muestra ambos flavors
   (`wry: …; cef: …`); el resumen TUI/GUI reporta el engine del release.

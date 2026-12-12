@@ -56,7 +56,7 @@ Estructura de la pantalla:
    del sistema / `cef` — Chromium embebido; cef pide la ruta a la distribución
    CEF si no está vendorizada), checkboxes de formatos (los no aplicables a la
    plataforma se desactivan solos: SFX solo Windows, deb/AppImage solo Linux),
-   directorio de salida y parches de motor opt-in (`resolution`, `preload`,
+   directorio de salida y parches de motor opt-in (`preload`,
    upgrade de core).
 3. **Localización** — catálogo CSV de textos → aplicar a una copia del
    proyecto (equivalente a `mvforge loc apply`).

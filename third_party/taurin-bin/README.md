@@ -51,3 +51,24 @@ linux, cefclient en windows) con los switches necesarios:
 (XHR a `data/*.json` desde `file://`); sin sandbox porque el juego es local.
 La distribución CEF (libcef + recursos) se instala junto al lanzador: el
 release lleva su propio Chromium, sin depender del WebView del sistema.
+
+### Tamaño de la ventana (v0.12.3)
+
+Ambos lanzadores oficiales miden **800x600 fijos** (cefsimple:
+`GetPreferredSize` → `CefSize(800, 600)`; cefclient views:
+`kDefaultWidth/Height = 800/600`) y **no aceptan ningún switch de tamaño**
+(no existe `--window-size` ni en cefsimple ni en cefclient). mvforge
+compensa sin recompilar:
+
+- **Windows (cefclient)**: pre-siembra `userdata/Local State` con la
+  preferencia `cefclient.window_restore` (state normal + bounds = la
+  resolución de `package.json`; ver `pkg/taurinrt.SeedCefWindowPrefs`) y
+  pasa `--cache-path="<gamedir>/userdata"` — cefclient restaura esas bounds
+  al arrancar y abre la ventana al tamaño del juego.
+- **Linux (cefsimple)**: no tiene ventana restaurable; el parche
+  `resolution` (siempre activo desde v0.12.3) activa el modo stretch del
+  propio motor MV y el juego escala a la ventana con aspecto preservado.
+- Ambos: `--cache-path` además hace que el localStorage del juego
+  persista entre sesiones (sin cache dir, CEF usa almacenamiento en
+  memoria y los datos web se pierden al cerrar).
+
