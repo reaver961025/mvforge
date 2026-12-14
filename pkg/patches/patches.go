@@ -39,6 +39,7 @@ type Patch struct {
 var Registry = []*Patch{
 	errlogPatch(),
 	resolutionPatch(),
+	nwshimPatch(),
 	preloadPatch(),
 }
 

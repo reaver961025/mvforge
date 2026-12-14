@@ -4,7 +4,8 @@ use tauri::{image::Image, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{
     audio::KiraAudioEngine,
-    bridge::commands,
+    bridge::{commands, node_compat},
+    runtime::NODE_COMPAT_INIT_SCRIPT,
     protocol::rpg_maker_assets,
     runtime::{rpg_maker_project::RpgMakerProject, system_diagnostics},
 };
@@ -130,7 +131,21 @@ pub fn run() {
             commands::nw_window_resize_by,
             commands::nw_window_resize_to,
             commands::sync_rpg_maker_window_title,
-            commands::mvforge_error_log
+            commands::mvforge_error_log,
+            node_compat::mvforge_node_fs_read,
+            node_compat::mvforge_node_fs_write,
+            node_compat::mvforge_node_fs_exists,
+            node_compat::mvforge_node_fs_unlink,
+            node_compat::mvforge_node_fs_mkdir,
+            node_compat::mvforge_node_fs_readdir,
+            node_compat::mvforge_node_fs_stat,
+            node_compat::mvforge_node_fs_rename,
+            node_compat::mvforge_node_fs_copy,
+            node_compat::mvforge_node_path_join,
+            node_compat::mvforge_node_path_dirname,
+            node_compat::mvforge_node_path_basename,
+            node_compat::mvforge_node_path_extname,
+            node_compat::mvforge_node_nw_gui
         ])
         .setup(move |app| {
             let mut window_builder = WebviewWindowBuilder::new(
@@ -141,6 +156,9 @@ pub fn run() {
             .title(initial_title.clone())
             .inner_size(window_width, window_height)
             .resizable(false)
+            // mvforge patch: Node/NW.js compatibility layer first — it must
+            // run before any game script so Utils.isNwjs() sees require+process.
+            .initialization_script(NODE_COMPAT_INIT_SCRIPT)
             .initialization_script(NW_WINDOW_INIT_SCRIPT);
 
             if let Some(icon) = window_icon.as_ref() {

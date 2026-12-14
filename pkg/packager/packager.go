@@ -131,10 +131,23 @@ func Stage(releaseDir string, gameRoot string, o Options) (string, error) {
 			return "", err
 		}
 	}
-	// runtime libs (libdav1d.so.7 …)
-	if o.Platform == "linux" && o.RuntimeLibDir != "" {
-		if err := copyTree(o.RuntimeLibDir, filepath.Join(gameDir, "lib")); err != nil {
+	// runtime libs (libdav1d.so.7 …) — FLAT junto al ejecutable (v0.13.0):
+	// el binario taurin se compila con rpath $ORIGIN (sin /lib), así que las
+	// libs viven al mismo nivel que el exe. cef no las necesita (RPATH
+	// $ORIGIN por defecto, decodifica AVIF dentro de Chromium).
+	if taurinrt.NeedsDav1d(o.Platform, engineOf(o)) && o.RuntimeLibDir != "" {
+		entries, err := os.ReadDir(o.RuntimeLibDir)
+		if err != nil {
 			return "", fmt.Errorf("packager: lib: %w", err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if err := copyFile(filepath.Join(o.RuntimeLibDir, e.Name()),
+				filepath.Join(gameDir, e.Name()), 0o644); err != nil {
+				return "", fmt.Errorf("packager: lib %s: %w", e.Name(), err)
+			}
 		}
 	}
 	// distribución CEF junto al runtime (engine cef): fusionar el layout

@@ -272,23 +272,23 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	// .wav→.ogg literal rewriter sees the final state of audio/.
 	if o.Cfg.Audio.Enabled {
 		o.emit("audio", "convirtiendo audio WAV a OGG Opus…", 0.48)
-			enc, err := audioconv.Find()
+		enc, err := audioconv.Find()
+		if err != nil {
+			o.emitWarn("audio: " + err.Error() + " — paso omitido")
+		} else {
+			results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false, cache)
 			if err != nil {
-				o.emitWarn("audio: " + err.Error() + " — paso omitido")
-			} else {
-				results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false, cache)
-				if err != nil {
-					// no abortar todo el build por un WAV problemático:
-					// degradar a warning como el paso AVIF
-					o.emitWarn("audio: " + err.Error())
+				// no abortar todo el build por un WAV problemático:
+				// degradar a warning como el paso AVIF
+				o.emitWarn("audio: " + err.Error())
+			}
+			sum := &AudioSummary{}
+			for _, r := range results {
+				if r.Err != nil {
+					sum.Failed++
+					o.emitWarn("audio: " + r.Err.Error())
+					continue
 				}
-				sum := &AudioSummary{}
-				for _, r := range results {
-					if r.Err != nil {
-						sum.Failed++
-						o.emitWarn("audio: " + r.Err.Error())
-						continue
-					}
 				if r.Skipped {
 					continue
 				}
@@ -307,7 +307,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
 					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
 			}
-			}
+		}
 	}
 
 	// 5) reference rewrite
@@ -438,9 +438,12 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	}
 	if rt != nil {
 		po.RuntimeExe = rt.ExePath()
-		// libdav1d del bundle (solo wry/linux); cef no la necesita
-		if libDir := filepath.Join(rt.Dir, "lib"); libExists(libDir) {
-			po.RuntimeLibDir = libDir
+		// libdav1d del bundle (solo wry/linux); cef no la necesita. v0.13.0:
+		// RPATH plano — las libs se copian al mismo nivel que el exe.
+		if taurinrt.NeedsDav1d(o.Platform, engine) {
+			if libDir := filepath.Join(rt.Dir, "lib"); libExists(libDir) {
+				po.RuntimeLibDir = libDir
+			}
 		}
 		po.RuntimeCefDir = rt.CefDir
 		if o.Platform == "windows" && engine == taurinrt.EngineWry {

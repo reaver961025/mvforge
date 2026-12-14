@@ -69,6 +69,26 @@ func Audit(root string, o Options) (*Report, error) {
 
 	used := matchNames(corpus, names)
 
+	// Dynamic name prefixes: legacy plugins compose asset names at runtime
+	// (Basilisk.js: ImageManager.loadBitmap('img/pictures/', 'eyes_' + i)).
+	// The literal never appears whole in the corpus, so those assets would be
+	// pruned and the game would die on "Failed to load: eyes_1". Scan the JS
+	// half of the corpus for '"literal" + var' patterns feeding the
+	// ImageManager/Bitmap loaders and keep every asset sharing a prefix.
+	prefixes := dynamicPrefixes(corpus)
+	for _, a := range assets {
+		base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
+		if used[base] {
+			continue
+		}
+		for _, p := range prefixes {
+			if len(p) >= 3 && strings.HasPrefix(base, p) {
+				used[base] = true
+				break
+			}
+		}
+	}
+
 	for _, a := range assets {
 		base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
 		rel := relTo(root, a)
@@ -188,13 +208,17 @@ func collectAssets(root string) []string {
 // JSON is orders of magnitude slower).
 func matchNames(corpus string, names map[string][]string) map[string]bool {
 	list := make([]string, 0, len(names))
-	lowerOf := map[string]string{} // lowered -> original
+	lowerOf := map[string]string{}      // lowered -> smallest original
+	collisions := map[string][]string{} // lowered -> all originals
 	for n := range names {
 		if n == "" {
 			continue
 		}
 		ln := strings.ToLower(n)
-		lowerOf[ln] = n
+		if _, ok := lowerOf[ln]; !ok || n < lowerOf[ln] {
+			lowerOf[ln] = n
+		}
+		collisions[ln] = append(collisions[ln], n)
 		list = append(list, ln)
 	}
 	if len(list) == 0 {
@@ -204,6 +228,18 @@ func matchNames(corpus string, names map[string][]string) map[string]bool {
 
 	lowerCorpus := strings.ToLower(corpus)
 	used := matchLiterals(lowerCorpus, list, lowerOf)
+	// Case-collision fix (v0.12.6): two assets differing only in case
+	// (img/titles1/WorldMap.png vs img/pictures/worldMap.png) lower to the
+	// same key; the lowered→original map kept only one, so the other was
+	// pruned even though its name does appear in the corpus. When a lowered
+	// name matches, mark EVERY asset sharing it as used.
+	for ln, origs := range collisions {
+		if len(origs) > 1 && used[lowerOf[ln]] {
+			for _, o := range origs {
+				used[o] = true
+			}
+		}
+	}
 	return used
 }
 
@@ -269,4 +305,34 @@ func relTo(root, p string) string {
 func (r *Report) Summary() string {
 	return fmt.Sprintf("assets: %d escaneados, %d referenciados, %d candidatos a borrar (%.1f MB)",
 		r.Scanned, r.Referenced, len(r.Candidates), float64(r.FreedBytes)/1048576)
+}
+
+// dynPrefixRe matches JS string-concatenation heads that feed image loaders:
+//
+//	ImageManager.loadBitmap('img/pictures/', 'eyes_' + i, ...)
+//	ImageManager.loadPicture('pfx' + n)
+//
+// Only literals of 3+ chars are kept: shorter heads would over-keep (every
+// name starting with a 1-2 char prefix survives the prune).
+var dynPrefixRe = regexp.MustCompile(`(?:"([A-Za-z0-9_ %!$.\-]{3,})"|'([A-Za-z0-9_ %!$.\-]{3,})')\s*\+\s*[A-Za-z_(]`)
+
+// dynamicPrefixes extracts those prefix literals from the corpus and returns
+// the unique set (deduplicated, sorted).
+func dynamicPrefixes(corpus string) []string {
+	seen := map[string]bool{}
+	for _, m := range dynPrefixRe.FindAllStringSubmatch(corpus, -1) {
+		lit := m[1]
+		if lit == "" {
+			lit = m[2]
+		}
+		if len(lit) >= 3 {
+			seen[lit] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }

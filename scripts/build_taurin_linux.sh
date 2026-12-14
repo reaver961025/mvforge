@@ -26,7 +26,7 @@ export CC="$CC_WRAP"
 export CXX="$CC_WRAP"
 export CFLAGS="--sysroot=$JAMMY"
 export CXXFLAGS="--sysroot=$JAMMY"
-export RUSTFLAGS="-C linker=$CC_WRAP -C link-self-contained=no -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,-rpath,\$ORIGIN/lib"
+export RUSTFLAGS="-C linker=$CC_WRAP -C link-self-contained=no -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,-rpath,\$ORIGIN"
 export CARGO_INCREMENTAL=0
 
 echo "=== cargo build --release (sysroot jammy, glibc 2.35) ==="

@@ -64,3 +64,37 @@ func WritePlugin(root, file, source, name, description string) (bool, error) {
 	}
 	return true, nil
 }
+
+var headRe = regexp.MustCompile(`(?is)(<head[^>]*>)`)
+
+// injectHeadScript places a <script> snippet right after <head> (before any
+// game script, so it also covers early load failures) tagged with the given
+// marker comment for idempotency. Fallback: after <html…> or, in a last
+// resort, at the very beginning of the document.
+func injectHeadScript(root, marker, source string) (bool, error) {
+	index := filepath.Join(root, "index.html")
+	ib, err := os.ReadFile(index)
+	if err != nil {
+		return false, fmt.Errorf("patches: %w", err)
+	}
+	src := string(ib)
+	if strings.Contains(src, marker) {
+		return false, nil
+	}
+	snippet := "<!-- " + marker + " -->\n<script>\n" + source + "\n</script>"
+	loc := headRe.FindStringIndex(src)
+	if loc != nil {
+		at := loc[1]
+		out := src[:at] + "\n" + snippet + "\n" + src[at:]
+		return true, os.WriteFile(index, []byte(out), 0o644)
+	}
+	if i := strings.Index(strings.ToLower(src), "<html"); i >= 0 {
+		if j := strings.Index(src[i:], ">"); j >= 0 {
+			at := i + j + 1
+			out := src[:at] + "\n" + snippet + "\n" + src[at:]
+			return true, os.WriteFile(index, []byte(out), 0o644)
+		}
+	}
+	out := snippet + "\n" + src
+	return true, os.WriteFile(index, []byte(out), 0o644)
+}

@@ -57,7 +57,7 @@ func TestStageLaunchersCef(t *testing.T) {
 
 	m := fixture.New(t.TempDir())
 	gameDir, err := packager.Stage(filepath.Join(t.TempDir(), "rel"), m.Root, packager.Options{
-		Platform:  "linux",
+		Platform:   "linux",
 		Engine:     "cef",
 		GameTitle:  "Mi Juego",
 		RuntimeExe: filepath.Join(binDir, "taurin-cef"),
@@ -88,7 +88,7 @@ func TestStageLaunchersCef(t *testing.T) {
 
 	// wry: el mismo Stage con engine wry no lleva switches
 	gameDir2, err := packager.Stage(filepath.Join(t.TempDir(), "rel2"), m.Root, packager.Options{
-		Platform:  "linux",
+		Platform:   "linux",
 		Engine:     "wry",
 		GameTitle:  "Mi Juego",
 		RuntimeExe: filepath.Join(binDir, "taurin"),
@@ -105,7 +105,7 @@ func TestStageLaunchersCef(t *testing.T) {
 	os.MkdirAll(winBin, 0o755)
 	os.WriteFile(filepath.Join(winBin, "taurin-cef.exe"), []byte("MZ"), 0o755)
 	gameDir3, err := packager.Stage(filepath.Join(t.TempDir(), "rel3"), m.Root, packager.Options{
-		Platform:  "windows",
+		Platform:   "windows",
 		Engine:     "cef",
 		GameTitle:  "Mi Juego",
 		RuntimeExe: filepath.Join(winBin, "taurin-cef.exe"),

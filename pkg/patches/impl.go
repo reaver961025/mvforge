@@ -10,7 +10,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/errlog"
 )
 
-//go:embed resolution.js preloader.js
+//go:embed resolution.js preloader.js nwshim.js
 var assets embed.FS
 
 func mustRead(name string) string {
@@ -50,6 +50,29 @@ func resolutionPatch() *Patch {
 		Apply: func(root string) (bool, error) {
 			return WritePlugin(root, "MVForgeResolution.js", mustRead("resolution.js"),
 				"MVForgeResolution", "NW.js stretch-mode parity: scale-to-fit canvas, crisp pixels (mvforge patch)")
+		},
+	}
+}
+
+// nwshimPatch installs the NW.js/Node compatibility layer into <head> (before
+// any game script). v2 (0.13.0): in the cef runtime — which has no native
+// process — it defines require('fs'/'path'/'nw.gui'/'os'/'util') and
+// window.process so Utils.isNwjs() is true and legacy plugins take their
+// NW.js code path: fs read is REAL (sync XHR against file:// thanks to the
+// launcher's --allow-universal-access-from-files), writes go to an overlay
+// persisted in the CEF profile (localStorage of userdata/). In the wry
+// runtime the native node_compat layer (taurin) already provides require,
+// so the shim detects a pre-existing require and stands down (it only
+// guards the gap).
+func nwshimPatch() *Patch {
+	return &Patch{
+		ID:          "nwshim",
+		Name:        "shim require()/process NW.js (capa Node para plugins)",
+		Description: "Define require('fs'/'path'/'nw.gui') y window.process antes que el juego: los plugins NW.js funcionan sin guards. En cef, fs de lectura real vía file:// y escritura persistida en el perfil; en wry la capa nativa node_compat de taurin manda y el shim cede.",
+		Version:     "2.0.0",
+		AlwaysOn:    true,
+		Apply: func(root string) (bool, error) {
+			return injectHeadScript(root, "mvforge-nwshim", mustRead("nwshim.js"))
 		},
 	}
 }

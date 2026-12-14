@@ -30,24 +30,24 @@ func TestRegistryShape(t *testing.T) {
 }
 
 func TestSelectDefaultsAndOptIn(t *testing.T) {
-	// siempre-on (resolution) + errlog con su switch legacy
+	// siempre-on (resolution, nwshim) + errlog con su switch legacy
 	sel := patches.Select(true, nil)
-	if len(sel) != 2 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" {
+	if len(sel) != 3 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "nwshim" {
 		t.Fatalf("default = %v", ids(sel))
 	}
-	// resolution es AlwaysOn: aplica aunque errlog esté desactivado y sin opt-in
+	// resolution y nwshim son AlwaysOn: aplican sin opt-in ni errlog
 	sel = patches.Select(false, nil)
-	if len(sel) != 1 || sel[0].ID != "resolution" {
+	if len(sel) != 2 || ids(sel)[0] != "resolution" || ids(sel)[1] != "nwshim" {
 		t.Fatalf("always-on = %v", ids(sel))
 	}
 	// opt-in de preload; los IDs desconocidos se ignoran
 	sel = patches.Select(false, []string{"preload", "desconocido"})
-	if got := ids(sel); len(got) != 2 || got[0] != "resolution" || got[1] != "preload" {
+	if got := ids(sel); len(got) != 3 || got[0] != "resolution" || got[1] != "nwshim" || got[2] != "preload" {
 		t.Fatalf("opt-in = %v", got)
 	}
 	// errlog sigue activo si su switch legacy está on y también se lista
 	sel = patches.Select(true, []string{"errlog"})
-	if len(sel) != 2 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" {
+	if len(sel) != 3 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "nwshim" {
 		t.Fatalf("combinado = %v", ids(sel))
 	}
 }
@@ -144,5 +144,32 @@ func TestErrlogPatchDelegates(t *testing.T) {
 	}
 	if !patches.Get("errlog").DefaultOn {
 		t.Errorf("errlog debía ser DefaultOn=true (compatibilidad con [error_log])")
+	}
+}
+
+// Regresión v0.13.0: nwshim v2 (capa Node/NW.js para cef) debe quedar en
+// <head>, antes que cualquier script del juego, y ser idempotente.
+func TestApplyNwshim(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	root := m.Root
+
+	changed, err := patches.Get("nwshim").Apply(root)
+	if err != nil || !changed {
+		t.Fatalf("nwshim apply: changed=%v err=%v", changed, err)
+	}
+	ib, err := os.ReadFile(filepath.Join(root, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(ib)
+	if !strings.Contains(src, "mvforge-nwshim") {
+		t.Fatal("el marcador mvforge-nwshim no está en index.html")
+	}
+	if !strings.Contains(src, "window.require") {
+		t.Fatal("el shim debe definir window.require")
+	}
+	changed, err = patches.Get("nwshim").Apply(root)
+	if err != nil || changed {
+		t.Fatalf("nwshim 2ª pasada: changed=%v err=%v", changed, err)
 	}
 }
