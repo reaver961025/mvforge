@@ -119,7 +119,18 @@ func idx2(id string) int { return strings.IndexByte(id, '#') }
 
 // CopyTree copies a directory tree (used by `loc apply -out` to produce a
 // translated copy of the project without touching the original).
+//
+// Los árboles img/ y audio/ (los de GBs) se enlazan en duro cuando es posible:
+// el pipeline nunca muta esos ficheros en sitio dentro del staging — la
+// conversión REEMPLAZA (crea el .avif y desvincula el original), así que el
+// enlace duro es seguro y evita duplicar GBs en /tmp. El resto (js/, data/,
+// index.html…) sí se reescribe in situ durante rewrite/patch, y por eso se
+// copia byte a byte.
 func CopyTree(src, dst string) error {
+	linkable := func(rel string) bool {
+		return rel == "img" || strings.HasPrefix(rel, "img/") ||
+			rel == "audio" || strings.HasPrefix(rel, "audio/")
+	}
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -134,6 +145,12 @@ func CopyTree(src, dst string) error {
 		}
 		if !d.Type().IsRegular() {
 			return nil
+		}
+		if linkable(rel) {
+			if os.Link(p, target) == nil {
+				return nil
+			}
+			// filesystem lleno o cross-device: copia byte a byte
 		}
 		in, err := os.Open(p)
 		if err != nil {

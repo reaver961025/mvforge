@@ -620,6 +620,16 @@ func fileSize(p string) int64 {
 }
 
 func copyTree(src, dst string) error {
+	// img/ y audio/ (los árboles de GBs) se enlazan en duro cuando es posible:
+	// el pipeline nunca muta esos ficheros en sitio dentro del staging — la
+	// conversión REEMPLAZA (crea el .avif y desvincula el original) y el prune
+	// solo borra, así que el enlace es seguro y evita duplicar GBs en /tmp.
+	// El resto (js/, data/, index.html…) sí se reescribe in situ durante
+	// rewrite/patch, y por eso se copia byte a byte.
+	linkable := func(rel string) bool {
+		return rel == "img" || strings.HasPrefix(rel, "img/") ||
+			rel == "audio" || strings.HasPrefix(rel, "audio/")
+	}
 	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -643,6 +653,12 @@ func copyTree(src, dst string) error {
 		base := filepath.Base(p)
 		if base == "taurin" || base == "taurin.exe" || strings.HasSuffix(base, ".sh") {
 			perm = 0o755
+		}
+		if linkable(rel) {
+			if os.Link(p, target) == nil {
+				return nil
+			}
+			// filesystem lleno o cross-device: copia byte a byte
 		}
 		return copyFile(p, target, perm)
 	})
