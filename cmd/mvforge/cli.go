@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/reaver961025/mvforge/internal/version"
+	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
@@ -27,7 +28,9 @@ Uso:
   mvforge check    -project DIR     alias de doctor
   mvforge prune    -project DIR     muestra qué se eliminaría (dry-run) con la config actual
   mvforge convert  -project DIR     solo convierte imágenes (en una copia staging)
-  mvforge audio    -project DIR     solo convierte audio WAV/M4A a OGG Opus (staging)
+  mvforge audio    -project DIR [-audio-format F] [-audio-bitrate N]
+                   informe del paso de audio (dry-run): purga de duplicados
+                   de formato muerto + plan de transcodificación; el build aplica
   mvforge decrypt  -project DIR [-key HEX] [-remove] [-update-system=false]
                    descifra los assets RPG Maker MV: rpgmvp/rpgmvo/rpgmvm →
                    png/ogg/m4a con la clave de data/System.json; deja los
@@ -61,6 +64,11 @@ Flags globales (antes del subcomando no hace falta; van después):
              proyecto y añade artefactos con sufijo -<lang> (build)
   -out       directorio de salida (default ./dist-cli)
   -level     compresión 7z 0..9 (default: la de la config, 9)
+  -audio-format  formato final del audio: keep|opus|vorbis|mp3|aac (default: keep)
+                 opus/vorbis viajan dentro de .ogg (el motor los pide igual);
+                 mp3/aac reescriben AudioManager.audioFileExt a su extensión
+  -audio-bitrate bitrate objetivo kbit/s del audio (0 = default del formato:
+                 opus 64, vorbis 80, mp3 96, aac 96)
 `
 
 func main() {
@@ -116,6 +124,8 @@ type common struct {
 	project, cfgPath, platform, formats, out, variants, runtime string
 	level, effort                                               int
 	preset, cache                                               string
+	audioFormat                                                 string
+	audioBitrate                                                int
 }
 
 func parseCommon(args []string, withFormats, withVariants bool) common {
@@ -136,6 +146,8 @@ func parseCommon(args []string, withFormats, withVariants bool) common {
 	fs.IntVar(&c.effort, "effort", c.effort, "effort AVIF 0..10 (0 lento/mejor, 10 rápido; default: preset)")
 	fs.StringVar(&c.preset, "preset", "", "preset de compresión AVIF: balanced|fast|max (default: balanced)")
 	fs.StringVar(&c.cache, "cache", "", "caché de conversiones: on|off (default: on; lo usa build y variants)")
+	fs.StringVar(&c.audioFormat, "audio-format", "", "formato final de audio: keep|opus|vorbis|mp3|aac (default: keep)")
+	fs.IntVar(&c.audioBitrate, "audio-bitrate", 0, "bitrate objetivo kbit/s del audio final (0 = el del formato)")
 	fs.Parse(args)
 	return c
 }
@@ -202,6 +214,24 @@ func loadCfg(c common) config.Config {
 		cfg.Conversions.Cache = false
 	default:
 		fatal("-cache debe ser on|off")
+	}
+	// control fino del audio final (v0.14): -audio-format pinna [audio]
+	// format (misma normalización que la config) y -audio-bitrate el bitrate
+	switch c.audioFormat {
+	case "":
+	case "keep":
+		cfg.Audio.Format = ""
+	default:
+		if _, ok := audioconv.ParseFormat(c.audioFormat); !ok {
+			fatal("-audio-format debe ser keep|opus|vorbis|mp3|aac (got %q)", c.audioFormat)
+		}
+		cfg.Audio.Format = c.audioFormat
+	}
+	if c.audioBitrate != 0 {
+		if c.audioBitrate < 8 || c.audioBitrate > 512 {
+			fatal("-audio-bitrate debe ser 8..512 kbit/s (0 = default del formato)")
+		}
+		cfg.Audio.Bitrate = c.audioBitrate
 	}
 	return cfg
 }

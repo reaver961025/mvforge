@@ -10,6 +10,16 @@
 // and dynamically composed names. img/system can be kept wholesale because
 // the engine hardcodes several of its files. Nothing is deleted in the
 // source project: pruning applies to the staged release copy.
+//
+// v0.14 — audio formats: RPG Maker MV references audio by NAME without
+// extension (data/*.json) and appends the extension at runtime
+// (AudioManager.audioFileExt → '.ogg' on desktop webviews, '.m4a' when the
+// webview cannot play OGG); it NEVER requests .mp3/.wav. So a referenced
+// Theme1.m4a/Theme1.mp3 next to a Theme1.ogg is dead weight the old audit
+// kept (the base name "Theme1" was referenced). With AudioKeepExts set, a
+// referenced audio file whose extension the engine will not request becomes
+// a candidate — unless the corpus references it WITH the explicit extension
+// (a plugin loading audio/se/X.wav directly), in which case it is kept.
 package assetaudit
 
 import (
@@ -34,6 +44,12 @@ type Report struct {
 	Referenced int `json:"referenced"`
 	// CorpusBytes is the size of the scanned reference text.
 	CorpusBytes int64 `json:"corpus_bytes"`
+	// AudioDead (v0.14): referenced-by-name audio files whose extension is
+	// NOT in Options.AudioKeepExts — the engine will request another
+	// extension at runtime, so these never play and are pruned. They also
+	// appear in Candidates; the split exists so callers can warn the user.
+	// Empty when AudioKeepExts is unset.
+	AudioDead []string `json:"audio_dead,omitempty"`
 }
 
 // Options configures the audit.
@@ -44,6 +60,12 @@ type Options struct {
 	// KeepGlobs are filepath.Match patterns relative to the root that are
 	// always kept ("img/ui/**" style is supported via ** fallback to *).
 	KeepGlobs []string
+	// AudioKeepExts (v0.14): audio extensions the target release will ever
+	// request (".ogg" on desktop; add ".m4a" for web builds that may run on
+	// Safari). Referenced audio in any OTHER extension is a prune candidate
+	// (the engine cannot load it on that target). nil/empty = classic
+	// behavior (every referenced audio file survives).
+	AudioKeepExts []string
 }
 
 // Audit scans root and returns the unused-file report. It never deletes.
@@ -89,10 +111,26 @@ func Audit(root string, o Options) (*Report, error) {
 		}
 	}
 
+	lowerCorpus := strings.ToLower(corpus)
 	for _, a := range assets {
 		base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
 		rel := relTo(root, a)
-		if used[base] || o.keepByRule(rel) {
+		if o.keepByRule(rel) {
+			rep.Referenced++
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(a))
+		if len(o.AudioKeepExts) > 0 && strings.HasPrefix(rel, "audio/") && !extIn(o.AudioKeepExts, ext) {
+			if used[base] && !strings.Contains(lowerCorpus, strings.ToLower(base+ext)) {
+				// referenciado por nombre, pero el motor pedirá otra extensión:
+				// en el release destino jamás sonará → candidato (reportado aparte)
+				rep.AudioDead = append(rep.AudioDead, rel)
+			} else if used[base] {
+				// un plugin lo carga con extensión explícita: se conserva
+				rep.Referenced++
+				continue
+			}
+		} else if used[base] {
 			rep.Referenced++
 			continue
 		}
@@ -102,6 +140,7 @@ func Audit(root string, o Options) (*Report, error) {
 		rep.Candidates = append(rep.Candidates, rel)
 	}
 	sort.Strings(rep.Candidates)
+	sort.Strings(rep.AudioDead)
 	return rep, nil
 }
 
@@ -301,10 +340,23 @@ func relTo(root, p string) string {
 	return filepath.ToSlash(r)
 }
 
+func extIn(exts []string, ext string) bool {
+	for _, e := range exts {
+		if strings.EqualFold(e, ext) {
+			return true
+		}
+	}
+	return false
+}
+
 // Summary renders a short human-readable summary.
 func (r *Report) Summary() string {
-	return fmt.Sprintf("assets: %d escaneados, %d referenciados, %d candidatos a borrar (%.1f MB)",
+	s := fmt.Sprintf("assets: %d escaneados, %d referenciados, %d candidatos a borrar (%.1f MB)",
 		r.Scanned, r.Referenced, len(r.Candidates), float64(r.FreedBytes)/1048576)
+	if len(r.AudioDead) > 0 {
+		s += fmt.Sprintf(" — %d de audio referenciado en formato que el motor no carga (ver avisos)", len(r.AudioDead))
+	}
+	return s
 }
 
 // dynPrefixRe matches JS string-concatenation heads that feed image loaders:

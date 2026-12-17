@@ -202,10 +202,10 @@ func rewriteLiteralsRegex(src string, names map[string]bool) (string, int) {
 // Case-insensitivity is ASCII-only (RPG Maker asset names are ASCII; the old
 // regex folded Unicode too, an irrelevant difference in practice).
 type literalRewriter struct {
-	names        map[string]bool // ascii-lowered base names
-	maxName      int             // longest name (bytes): caps the prefix back-scan
-	exts         []string        // source extensions, longest-first
-	replacement  string          // destination extension (".avif" / ".ogg")
+	names       map[string]bool // ascii-lowered base names
+	maxName     int             // longest name (bytes): caps the prefix back-scan
+	exts        []string        // source extensions, longest-first
+	replacement string          // destination extension (".avif" / ".ogg")
 }
 
 func newLiteralRewriter(names map[string]bool) *literalRewriter {
@@ -337,6 +337,12 @@ func (rw *literalRewriter) rewrite(src string) (string, int) {
 			i = extEnd
 			continue
 		}
+		// literal ya en la extensión destino (el audio re-escanea .mp3
+		// tras reescribir a .mp3): nada que hacer, no cuenta
+		if strings.EqualFold(src[dot:extEnd], rw.replacement) {
+			i = extEnd
+			continue
+		}
 		count++
 		out = append(out, src[pos:dot]...)
 		out = append(out, rw.replacement...)
@@ -451,6 +457,171 @@ func rewriteAudioLiterals(root string, st *Stats) error {
 		st.Replacements += n
 	}
 	return nil
+}
+
+// RewriteAudio adapts the engine's audio logic and the audio literals to a
+// release whose audio files ended in a given extension (v0.14: the audio
+// stage transcodes to opus/vorbis —".ogg"—, mp3 —".mp3"— or aac —".m4a"—).
+//
+//  1. Engine patch: AudioManager.audioFileExt picks '.ogg' or '.m4a' at
+//     runtime from the webview's codec support; with a final format pinned
+//     by the build both literals are rewritten to the target extension so
+//     the engine always requests files that exist.
+//  2. Literal rewrites: any quoted "Name.<audio ext>" whose Name exists as a
+//     converted target-ext file (and no longer as any other audio extension)
+//     is rewritten to "Name.<target ext>", covering plugin parameters with
+//     explicit extensions.
+//
+// It is idempotent and only touches js/, data/ and index.html text.
+func RewriteAudio(root string, targetExt string) (*Stats, error) {
+	st := &Stats{}
+	if targetExt == "" {
+		targetExt = ".ogg"
+	}
+	targetExt = strings.ToLower(targetExt)
+	if !strings.HasPrefix(targetExt, ".") {
+		targetExt = "." + targetExt
+	}
+
+	// 1) engine patch: force audioFileExt to the release extension.
+	nPatched, err := patchAudioFileExt(root, targetExt)
+	if err != nil {
+		return nil, err
+	}
+	if nPatched > 0 {
+		st.FilesChanged += nPatched
+		st.EnginePatches = append(st.EnginePatches,
+			fmt.Sprintf("AudioManager.audioFileExt ahora devuelve %q", targetExt))
+	}
+
+	// 2) audio literals: Name.<src-ext> → Name.<targetExt> para los nombres
+	// ya convertidos (existe el fichero destino y ya no existe ningún otro
+	// formato del mismo nombre).
+	names, err := collectConvertedAudioNames(filepath.Join(root, "audio"), targetExt)
+	if err != nil || len(names) == 0 {
+		return st, nil
+	}
+	rw := newExtRewriter(names, audioRewriteExts, targetExt)
+	for _, f := range collectTargets(root) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		src := string(b)
+		out, n := rw.rewrite(src)
+		if out != src {
+			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
+				return nil, err
+			}
+			st.FilesChanged++
+		}
+		st.Replacements += n
+	}
+	return st, nil
+}
+
+// audioRewriteExts are the literal source extensions scanned by the audio
+// pass (longest-first where prefixes collide, mirroring imageExts).
+var audioRewriteExts = []string{".aiff", ".aif", ".flac", ".m4a", ".mp3", ".wav", ".aac", ".opus", ".ogg"}
+
+// audioFileExtWindow bounds the engine-patch window: the occurrence of
+// "audioFileExt" plus up to 300 bytes of the function body after it (the
+// whole MV implementation fits in ~160 bytes). A literal belonging to an
+// unrelated function sitting right after audioFileExt could fall inside
+// the window — accepted trade-off for not needing a JS parser.
+var audioFileExtWindow = regexp.MustCompile(`(?si)audiofileext.{0,300}`)
+
+var quotedOggM4aRe = regexp.MustCompile(`(['"])\.(?:ogg|m4a)(['"])`)
+
+// patchAudioFileExt rewrites the quoted '.ogg'/'.m4a' literals following
+// every "audioFileExt" occurrence across js/ to targetExt. Returns the number
+// of files changed.
+func patchAudioFileExt(root string, targetExt string) (int, error) {
+	var files []string
+	_ = filepath.WalkDir(filepath.Join(root, "js"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && strings.ToLower(filepath.Ext(path)) == ".js" {
+			files = append(files, path)
+		}
+		return nil
+	})
+	changed := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		src := string(b)
+		out, n := patchAudioFileExtString(src, targetExt)
+		if n > 0 && out != src {
+			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
+				return changed, err
+			}
+			changed++
+		}
+	}
+	return changed, nil
+}
+
+func patchAudioFileExtString(src, targetExt string) (string, int) {
+	n := 0
+	out := audioFileExtWindow.ReplaceAllStringFunc(src, func(m string) string {
+		nm := quotedOggM4aRe.ReplaceAllString(m, "$1"+targetExt+"$2")
+		if nm != m {
+			n += len(quotedOggM4aRe.FindAllString(m, -1))
+		}
+		return nm
+	})
+	return out, n
+}
+
+// collectConvertedAudioNames returns the audio base names that exist as the
+// target extension AND have no file in any other audio extension — i.e.
+// names whose references must be pointing at the target file. A name with a
+// surviving source-format file keeps its literals working as-is.
+func collectConvertedAudioNames(audioDir string, targetExt string) (map[string]bool, error) {
+	converted := map[string]bool{}
+	conflict := map[string]bool{}
+	err := filepath.WalkDir(audioDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		if !extInList(audioRewriteExts, ext) {
+			return nil
+		}
+		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		if ext == targetExt {
+			converted[base] = true
+		} else {
+			conflict[base] = true
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return nil, nil // no audio dir: nothing to rewrite
+	}
+	if err != nil {
+		return nil, err
+	}
+	for b := range conflict {
+		delete(converted, b)
+	}
+	return converted, nil
+}
+
+func extInList(exts []string, ext string) bool {
+	for _, e := range exts {
+		if strings.EqualFold(e, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func rel(p, root string) string {

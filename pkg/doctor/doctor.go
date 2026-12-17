@@ -34,6 +34,10 @@ type Options struct {
 	// audit candidates match what the build would prune.
 	KeepSystemImg bool
 	KeepGlobs     []string
+	// AudioKeepExts (v0.14): audio extensions the release keeps; the audit
+	// flags referenced audio in other formats as non-loadable candidates,
+	// matching the build's audio format purge. nil = classic audit.
+	AudioKeepExts []string
 }
 
 // EngineInfo describes the CoreScript files.
@@ -104,6 +108,7 @@ func Run(root string, o Options) (*Report, error) {
 	rep.Audit, err = assetaudit.Audit(proj.Root, assetaudit.Options{
 		KeepSystemImg: o.KeepSystemImg,
 		KeepGlobs:     o.KeepGlobs,
+		AudioKeepExts: o.AudioKeepExts,
 	})
 	if err != nil {
 		return nil, err

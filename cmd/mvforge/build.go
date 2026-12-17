@@ -12,6 +12,7 @@ import (
 
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/avifconv"
+	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/convcache"
 	"github.com/reaver961025/mvforge/pkg/installer"
 	"github.com/reaver961025/mvforge/pkg/loc"
@@ -110,12 +111,27 @@ func printSummary(res *pipeline.Result) {
 		printf("poda: %s", res.Prune.Summary())
 	}
 	if res.Audio != nil {
+		label := "WAV → OGG Opus"
+		if res.Audio.Format != "" {
+			label = fmt.Sprintf("→ %s", res.Audio.Format)
+			if res.Audio.Bitrate > 0 {
+				label = fmt.Sprintf("→ %s %dk", res.Audio.Format, res.Audio.Bitrate)
+			}
+		}
+		extra := ""
 		if res.Audio.CacheHits > 0 {
-			printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB, %d desde caché)",
-				res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576, res.Audio.CacheHits)
-		} else {
-			printf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
-				res.Audio.Converted, float64(res.Audio.OrigBytes)/1048576, float64(res.Audio.OpusBytes)/1048576)
+			extra = fmt.Sprintf(", %d desde caché", res.Audio.CacheHits)
+		}
+		printf("audio: %d ficheros %s (%.1f MB → %.1f MB%s)",
+			res.Audio.Converted, label, float64(res.Audio.OrigBytes)/1048576,
+			float64(res.Audio.OpusBytes)/1048576, extra)
+		if res.Audio.PurgedFiles > 0 {
+			printf("audio-purga: %d duplicados de formato muerto eliminados (%.1f MB — formatos que el motor nunca pide)",
+				res.Audio.PurgedFiles, float64(res.Audio.PurgedBytes)/1048576)
+		}
+		if res.Audio.DeadAudio > 0 {
+			printf("audio-muerto: %d ficheros de audio referenciados en formato no cargable (ver avisos; quedan en silencio)",
+				res.Audio.DeadAudio)
 		}
 	}
 	printf("errorlog: %v", res.ErrLog)
@@ -131,27 +147,105 @@ func printSummary(res *pipeline.Result) {
 func cmdAudio(args []string) {
 	c := parseCommon(args, false, false)
 	proj := loadProject(c)
-	enc, err := audioconv.Find()
-	if err != nil {
-		fatal("audio: %v", err)
+	cfg := loadCfg(c)
+	audioDir := filepath.Join(proj.Root, "audio")
+
+	if !cfg.Audio.Enabled {
+		printf("audio: paso deshabilitado ([audio] enabled=false)")
+		return
+	}
+	keep := audioKeepFor(cfg)
+	printf("audio: el motor pide %s en el release (formatos conservados)", strings.Join(keep, ", "))
+
+	// a) duplicados de formato muerto (dry-run: los originales intactos)
+	purged, pstats := audioconv.PurgeDeadFormats(audioDir, keep, true)
+	if pstats.Files > 0 {
+		printf("purga plan: %d duplicados en formato muerto (%.1f MB) — el build los elimina", pstats.Files, float64(pstats.Bytes)/1048576)
+		for i, p := range purged {
+			if i == 10 {
+				printf("  … y %d más", len(purged)-i)
+				break
+			}
+			printf("  %s", p)
+		}
+	} else {
+		printf("purga plan: sin duplicados de formato muerto")
+	}
+
+	// b) transcodificación (dry-run)
+	format, _ := audioconv.ParseFormat(cfg.Audio.Format)
+	var enc *audioconv.Encoder
+	if format != "" {
+		if e, err := audioconv.FindFFmpeg(); err == nil {
+			enc = e
+		} else if e2, err2 := audioconv.Find(); err2 == nil {
+			enc = e2
+			printf("[aviso] ffmpeg no disponible: %s no transcodifica OGG/M4A/MP3 ya comprimidos", e2.Name())
+		}
+	} else {
+		if e, err := audioconv.Find(); err == nil {
+			enc = e
+		}
+	}
+	if enc == nil {
+		printf("codificador: NINGUNO — el build omitirá la transcodificación (instala ffmpeg o vendorea third_party/audioconv)")
+		return
 	}
 	printf("codificador: %s", enc.Name())
 	printf("dry-run: los originales del proyecto quedan intactos (usa 'build' para aplicar sobre el release)")
-	res, err := enc.ConvertTree(context.Background(), filepath.Join(proj.Root, "audio"), 0, true, nil)
+	results, err := enc.ConvertTree(context.Background(), audioDir,
+		audioconv.Opts{Format: format, Bitrate: cfg.Audio.Bitrate}, 0, true, nil)
 	if err != nil {
 		fatal("audio: %v", err)
 	}
 	var conv int
 	var orig int64
-	for _, r := range res {
+	for _, r := range results {
 		conv++
 		orig += r.OrigBytes
 	}
 	if conv == 0 {
-		printf("audio: no hay archivos .wav para convertir")
+		if format == "" {
+			printf("audio: no hay archivos .wav para convertir (formato final = keep)")
+		} else {
+			printf("audio: no hay archivos de audio que transcodificar")
+		}
 		return
 	}
-	printf("candidatos: %d WAV (%.1f MB) → .ogg Opus 96k", conv, float64(orig)/1048576)
+	if format == "" {
+		printf("candidatos: %d WAV (%.1f MB) → .ogg Opus 96k", conv, float64(orig)/1048576)
+	} else {
+		br := cfg.Audio.Bitrate
+		if br == 0 {
+			br = format.DefaultBitrate()
+		}
+		printf("candidatos: %d ficheros de audio (%.1f MB) → %s %dk (%s)",
+			conv, float64(orig)/1048576, format, br, format.Ext())
+	}
+}
+
+// audioKeepFor resuelve para los comandos informativos (audio/prune/doctor)
+// las extensiones de audio que el release conservará con la config dada.
+func audioKeepFor(cfg config.Config) []string {
+	if len(cfg.Audio.KeepExts) > 0 {
+		return cfg.Audio.KeepExts
+	}
+	keep := audioconv.AutoKeepExts(false)
+	if f, ok := audioconv.ParseFormat(cfg.Audio.Format); ok {
+		if !slicesContains(keep, f.Ext()) {
+			keep = append(keep, f.Ext())
+		}
+	}
+	return keep
+}
+
+func slicesContains(list []string, v string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // cmdCrypt ejecuta mvforge decrypt / mvforge encrypt sobre el proyecto:

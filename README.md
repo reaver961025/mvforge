@@ -1,7 +1,8 @@
 # mvforge
 
 **Builds de releases mejorados para juegos RPG Maker MV** — una sola herramienta
-que convierte los gráficos a AVIF y el audio WAV a OGG Opus, reescribe todas las
+que convierte los gráficos a AVIF y el audio a un formato final configurable
+(Opus/Vorbis/MP3/AAC con bitrate a elección), reescribe todas las
 referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
@@ -260,6 +261,18 @@ Los comentarios de eventos, llamadas a script y notas de plugins **no** se
 extraen (traducirlos rompería el juego); la opción de condición (402) se
 sincroniza sola con su opción (102) al re-extraer.
 
+Novedades v0.14: **purga completa de formatos de audio + audio final
+configurable**. RPG Maker MV referencia el audio por *nombre sin extensión* y
+añade la extensión en runtime (`audioFileExt`: `.ogg` en escritorio, `.m4a`
+cuando el webview no soporta OGG): los `.m4a`/`.mp3`/`.wav` referenciados por
+nombre que sobrevivían a la poda clásica son peso muerto — el motor nunca los
+pide. mvforge ahora los purga (avisando de los que dejan el juego en silencio),
+además de transcodificar todo el audio al **formato final** elegido con
+`-audio-format opus|vorbis|mp3|aac` y `-audio-bitrate N` (defaults: opus 64k,
+vorbis 80k, mp3/aac 96k), consolidando los duplicados por nombre en un único
+fichero y parcheando `AudioManager.audioFileExt` cuando el formato final no
+viaja en `.ogg`.
+
 Novedades v0.3.1: **codificador de audio vendorizado** — `opusenc` estático
 (opus-tools 0.2 + libopus 1.5.2, licencias BSD, sin glibc dinámica) en
 `third_party/audioconv/`, listo para convertir WAV sin depender del sistema.
@@ -367,9 +380,9 @@ y su condición) comparten traducción automáticamente en la siguiente extracci
 | --- | --- |
 | **Detección** | Reconoce proyectos MV (raíz o `www/`), título, resolución, plugins. |
 | **AVIF** | Convierte PNG/JPG de `img/` a AVIF con **calidad configurable por subcarpeta** (default: 100 en todo, `pictures` 75). Usa el `avifenc` vendorizado (aom). |
-| **Audio** | Convierte `audio/*.wav` a **OGG Opus 96k** (el PCM sin comprimir suele ser el mayor peso de un juego MV). Requiere codificador: `third_party/audioconv/opusenc` (estático vendorizado, Linux) o `ffmpeg`/`opusenc` del sistema; sin codificador el paso se omite con aviso. En Windows: añade `third_party/audioconv/opusenc.exe` o instala ffmpeg. Los `.m4a` se dejan intactos (ya están comprimidos). |
+| **Audio** | Purga los duplicados en formatos que el motor **nunca pide** en el destino (`.ogg` en escritorio; `+.m4a` solo en builds web, por Safari) y transcodifica todo el audio al **formato final** (`-audio-format opus\|vorbis\|mp3\|aac`, bitrate con `-audio-bitrate`; `keep` mantiene el WAV→OGG Opus 96k de siempre). Requiere codificador: `third_party/audioconv/opusenc` (estático vendorizado, Linux) o `ffmpeg` del sistema — necesario para transcodificar OGG/M4A/MP3 ya comprimidos; sin codificador el paso se omite con aviso. mp3/aac parchean `AudioManager.audioFileExt` a su extensión. |
 | **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` y `"X.wav"`→`"X.ogg"` (solo nombres ya convertidos) en `data/*.json`, `js/**` e `index.html`, y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
-| **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) y los elimina **del release** — el proyecto original nunca se toca. |
+| **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) **y audio referenciado en formatos que el motor no puede cargar** (`.m4a`/`.mp3`/`.wav` cuando el destino pide `.ogg`) y los elimina **del release** con avisos de lo que queda en silencio — el proyecto original nunca se toca. |
 | **Error log** | Inyecta `MVForgeErrorLogger.js` (+ bootstrap en `index.html`): captura `window.onerror`, promesas rechazadas, `SceneManager.catchException`, `Graphics.printError` y fallos de Bitmap **con stacktrace completo**, y escribe `error.log` junto al ejecutable vía el comando `mvforge_error_log` del runtime taurin. |
 | **WebView** | Diagnóstico del sistema: WebKitGTK 4.1 (Linux) / WebView2 (Windows), versión, obsolescencia (mín. 2.40) y soporte **AVIF nativo** con instrucciones de instalación/compilación si falta. |
 | **Runtime** | Empaqueta el binario **taurin** vendorizado (Linux: glibc ≤ 2.34 → Ubuntu 22.04+; Windows: WebView2). En Linux incluye `lib/libdav1d.so.7` y **transcodifica AVIF→PNG al vuelo** si el WebKitGTK del usuario no soporta AVIF (Ubuntu 22.04). |
@@ -418,7 +431,14 @@ effort = -1           # -1 = sigue al preset; 0 lento/mejor … 10 rápido
 cache = true          # conversiones persistentes entre builds/variants
 
 [audio]
-enabled = true        # WAV → OGG Opus 96k (requiere ffmpeg/opusenc)
+enabled = true        # purga de formatos muertos + WAV→OGG Opus (modo keep)
+# format = "keep"     # formato final: keep|opus|vorbis|mp3|aac — todo el
+                      # audio se transcodifica a él (opus/vorbis viajan en
+                      # .ogg; mp3/aac parchean audioFileExt)
+# bitrate = 0         # kbit/s objetivo (0 = default del formato: opus 64,
+                      # vorbis 80, mp3/aac 96)
+# keep_exts = []      # extensiones de audio conservadas; vacío = auto
+                      # (.ogg; +.m4a si el build incluye formato web)
 
 [prune]
 enabled = true

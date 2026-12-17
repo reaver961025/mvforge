@@ -14,13 +14,17 @@ Flags comunes a casi todos los subcomandos:
 | `-preset` | `balanced` | Preset de compresión AVIF: `balanced` \| `fast` \| `max` (balanceado por defecto: buen ratio a velocidad usable). |
 | `-effort` | preset | Effort AVIF 0..10 fino (0 lento/mejor, 10 rápido; gana sobre el preset). |
 | `-cache` | `on` | Caché de conversiones `on` \| `off`: persiste AVIF/Opus en `<proyecto>/.mvforge-cache` para reutilizarlas entre builds y variantes. |
+| `-audio-format` | `keep` | Formato final del audio: `keep` \| `opus` \| `vorbis` \| `mp3` \| `aac`. Con `keep` solo se convierten los WAV (a OGG Opus 96k); con un formato, TODO el audio se transcodifica a él y los duplicados por nombre se consolidan. Opus/Vorbis viajan dentro de `.ogg` (el motor los pide igual); mp3/aac reescriben `AudioManager.audioFileExt` a su extensión. |
+| `-audio-bitrate` | formato | Bitrate objetivo en kbit/s (Opus es VBR alrededor del valor). Defaults: opus 64, vorbis 80, mp3 96, aac 96. |
+
 
 ## build
 
 ```sh
 mvforge build -project DIR [-formats portable,web,sfx,deb,appimage,all] \
   [-platform linux|windows] [-runtime wry|cef] [-variants es,en] [-out DIR] [-level 0-9] \
-  [-preset balanced|fast|max] [-effort 0-10] [-cache on|off]
+  [-preset balanced|fast|max] [-effort 0-10] [-cache on|off] \
+  [-audio-format keep|opus|vorbis|mp3|aac] [-audio-bitrate N]
 ```
 
 Ejecuta el pipeline completo (ver [artefactos.md](artefactos.md) para la salida).
@@ -61,10 +65,14 @@ actual (`[prune]` del `mvforge.toml`).
 
 ```sh
 mvforge convert -project DIR   # solo imágenes → AVIF (en staging)
-mvforge audio   -project DIR   # solo WAV/M4A → OGG Opus (en staging)
+mvforge audio   -project DIR   # informe del paso de audio (dry-run)
 ```
 
-Subconjuntos del pipeline para probar conversiones sin empaquetar. El proyecto
+`audio` es un dry-run informativo: muestra qué duplicados de formato muerto
+purgaría el build (`.m4a`/`.mp3`/`.wav` que el motor nunca pide), con qué
+codificador cuenta (ffmpeg transcodifica desde OGG/M4A/MP3; opusenc solo
+WAV/FLAC→Opus) y el plan de transcodificación completo
+(`-audio-format`/`-audio-bitrate` aplican igual que en `build`). El proyecto
 original no se modifica.
 
 ## decrypt / encrypt
@@ -141,7 +149,14 @@ effort = -1           # -1 = sigue al preset; 0 lento/mejor … 10 rápido
 cache = true          # conversiones persistentes entre builds/variants
 
 [audio]
-enabled = true        # WAV → OGG Opus 96k
+enabled = true        # purga de formatos muertos + WAV→OGG Opus (modo keep)
+# format = "keep"     # formato final: keep|opus|vorbis|mp3|aac (todo el
+                      # audio se transcodifica a él; opus/vorbis viajan en
+                      # .ogg, mp3/aac parchean audioFileExt)
+# bitrate = 0         # kbit/s objetivo (0 = default: opus 64, vorbis 80,
+                      # mp3/aac 96)
+# keep_exts = []       # extensiones conservadas; vacío = auto (.ogg; +.m4a
+                      # en builds web por Safari)
 
 [prune]
 enabled = true

@@ -86,7 +86,7 @@ type Result struct {
 	Artifacts     []Artifact               `json:"artifacts"`
 }
 
-// AudioSummary aggregates WAV→Opus conversion results.
+// AudioSummary aggregates the audio stage: dead-format purge + transcode.
 type AudioSummary struct {
 	Converted int   `json:"converted"`
 	Failed    int   `json:"failed"`
@@ -94,6 +94,18 @@ type AudioSummary struct {
 	OpusBytes int64 `json:"opus_bytes"`
 	// CacheHits cuenta los .ogg servidos desde el caché de conversiones.
 	CacheHits int `json:"cache_hits"`
+	// Format/Bitrate (v0.14): formato final elegido ("" = modo legado
+	// WAV→OGG Opus) y bitrate objetivo aplicado (0 = default del formato).
+	Format   string   `json:"format,omitempty"`
+	Bitrate  int      `json:"bitrate,omitempty"`
+	KeepExts []string `json:"keep_exts,omitempty"`
+	// PurgedFiles/PurgedBytes: duplicados de audio purgados por estar en
+	// extensiones que el motor nunca pide en el destino.
+	PurgedFiles int   `json:"purged_files,omitempty"`
+	PurgedBytes int64 `json:"purged_bytes,omitempty"`
+	// DeadAudio: audio REFERENCIADO pero en formato no cargable (el juego
+	// queda en silencio para esos nombres; ver los avisos del prune).
+	DeadAudio int `json:"dead_audio,omitempty"`
 }
 
 // Artifact is one produced file.
@@ -268,21 +280,64 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		o.emit("convert", "conversión AVIF deshabilitada", 0.45)
 	}
 
-	// 4b) audio conversion (WAV → OGG Opus) before the rewrite pass so the
-	// .wav→.ogg literal rewriter sees the final state of audio/.
+	// 4b) audio (v0.14): purga de duplicados en formatos que el motor nunca
+	// pide en el destino + transcodificación al formato final elegido
+	// (opus/vorbis/mp3/aac, bitrate configurable). Va antes del rewrite para
+	// que los reescritores de literales y del audioFileExt vean el estado
+	// final de audio/.
+	var audioKeep []string
 	if o.Cfg.Audio.Enabled {
-		o.emit("audio", "convirtiendo audio WAV a OGG Opus…", 0.48)
-		enc, err := audioconv.Find()
-		if err != nil {
-			o.emitWarn("audio: " + err.Error() + " — paso omitido")
+		audioKeep = o.audioKeepExts()
+		sum := &AudioSummary{KeepExts: audioKeep}
+		o.emit("audio", fmt.Sprintf("audio: el motor pide %s; purgando duplicados de otros formatos…",
+			strings.Join(audioKeep, ", ")), 0.48)
+		purged, pstats := audioconv.PurgeDeadFormats(filepath.Join(staging, "audio"), audioKeep, false)
+		sum.PurgedFiles, sum.PurgedBytes = pstats.Files, pstats.Bytes
+		if pstats.Files > 0 {
+			o.emit("audio", fmt.Sprintf("audio: %d duplicados en formato muerto purgados (%.1f MB)",
+				pstats.Files, float64(pstats.Bytes)/1048576), 0.49)
+			for i, p := range purged {
+				if i == 8 {
+					o.emitWarn(fmt.Sprintf("audio: … y %d duplicados muertos más", len(purged)-i))
+					break
+				}
+				o.emitWarn("audio: duplicado no cargable eliminado: " + p)
+			}
+		}
+
+		format, _ := audioconv.ParseFormat(o.Cfg.Audio.Format)
+		var enc *audioconv.Encoder
+		if format != "" {
+			if e, err := audioconv.FindFFmpeg(); err == nil {
+				enc = e
+			} else if e2, err2 := audioconv.Find(); err2 == nil {
+				enc = e2
+				o.emitWarn("audio: ffmpeg no disponible; " + e2.Name() +
+					" solo convierte WAV/FLAC → Opus (no transcodifica OGG/M4A/MP3 ya comprimidos)")
+			}
+		} else if e, err := audioconv.Find(); err == nil {
+			enc = e
+		}
+		if enc == nil {
+			if format != "" {
+				o.emitWarn("audio: sin codificador — transcodificación omitida")
+			} else {
+				o.emitWarn("audio: sin codificador — paso WAV omitido")
+			}
 		} else {
-			results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"), o.Parallelism, false, cache)
+			label := "WAV → OGG Opus"
+			if format != "" {
+				label = fmt.Sprintf("audio → %s %dk", format, bitrateFor(format, o.Cfg.Audio.Bitrate))
+			}
+			o.emit("audio", "audio: transcodificando "+label+"…", 0.5)
+			results, err := enc.ConvertTree(ctx, filepath.Join(staging, "audio"),
+				audioconv.Opts{Format: format, Bitrate: o.Cfg.Audio.Bitrate},
+				o.Parallelism, false, cache)
 			if err != nil {
-				// no abortar todo el build por un WAV problemático:
+				// no abortar todo el build por un audio problemático:
 				// degradar a warning como el paso AVIF
 				o.emitWarn("audio: " + err.Error())
 			}
-			sum := &AudioSummary{}
 			for _, r := range results {
 				if r.Err != nil {
 					sum.Failed++
@@ -299,15 +354,18 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 					sum.CacheHits++
 				}
 			}
-			res.Audio = sum
-			if sum.CacheHits > 0 {
-				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB, %d desde caché)",
-					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576, sum.CacheHits), 0.5)
-			} else {
-				o.emit("audio", fmt.Sprintf("audio: %d WAV → OGG Opus (%.1f MB → %.1f MB)",
-					sum.Converted, float64(sum.OrigBytes)/1048576, float64(sum.OpusBytes)/1048576), 0.5)
+			sum.Format, sum.Bitrate = o.Cfg.Audio.Format, o.Cfg.Audio.Bitrate
+			if sum.Converted > 0 {
+				extra := ""
+				if sum.CacheHits > 0 {
+					extra = fmt.Sprintf(", %d desde caché", sum.CacheHits)
+				}
+				o.emit("audio", fmt.Sprintf("audio: %d ficheros %s (%.1f MB → %.1f MB%s)",
+					sum.Converted, label, float64(sum.OrigBytes)/1048576,
+					float64(sum.OpusBytes)/1048576, extra), 0.52)
 			}
 		}
+		res.Audio = sum
 	}
 
 	// 5) reference rewrite
@@ -317,6 +375,19 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		return nil, err
 	}
 	res.Rewrite = st
+	if o.Cfg.Audio.Format != "" {
+		// audio final distinto del .ogg estándar (mp3/aac) o refuerzo del
+		// .ogg: parche del audioFileExt del motor + literales de audio hacia
+		// la extensión final del release
+		f, _ := audioconv.ParseFormat(o.Cfg.Audio.Format)
+		aSt, err := refrewrite.RewriteAudio(staging, f.Ext())
+		if err != nil {
+			return nil, err
+		}
+		st.FilesChanged += aSt.FilesChanged
+		st.Replacements += aSt.Replacements
+		st.EnginePatches = append(st.EnginePatches, aSt.EnginePatches...)
+	}
 	for _, note := range st.EnginePatches {
 		o.emit("rewrite", note, 0.52)
 	}
@@ -330,6 +401,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		rep, err := assetaudit.Audit(staging, assetaudit.Options{
 			KeepSystemImg: o.Cfg.Prune.KeepSystemImg,
 			KeepGlobs:     o.Cfg.Prune.Keep,
+			AudioKeepExts: audioKeep,
 		})
 		if err != nil {
 			return nil, err
@@ -340,6 +412,18 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			return nil, err
 		}
 		o.emit("prune", fmt.Sprintf("poda: %s (se eliminaron %d archivos)", rep.Summary(), n), 0.62)
+		if len(rep.AudioDead) > 0 {
+			if res.Audio != nil {
+				res.Audio.DeadAudio = len(rep.AudioDead)
+			}
+			for i, d := range rep.AudioDead {
+				if i == 8 {
+					o.emitWarn(fmt.Sprintf("prune: … y %d más de audio referenciado en formato no cargable", len(rep.AudioDead)-i))
+					break
+				}
+				o.emitWarn("prune: audio referenciado en formato que el motor no carga en el destino (quedará en silencio): " + d)
+			}
+		}
 	}
 
 	// 7) engine patches (registry; errlog keeps its legacy [error_log] switch)
@@ -690,4 +774,48 @@ func copyFile(src, dst string, perm ...os.FileMode) error {
 func libExists(dir string) bool {
 	st, err := os.Stat(dir)
 	return err == nil && st.IsDir()
+}
+
+// audioKeepExts resuelve las extensiones de audio que el release conserva:
+// las fijadas por el usuario en [audio] keep_exts o, si no, el automático del
+// objetivo (.ogg en escritorio; + .m4a si el build incluye el formato web,
+// que puede abrirse en Safari). Cuando se transcodifica a un formato final
+// cuya extensión no está en la lista, se añade: el motor pedirá esa
+// extensión tras el parche de audioFileExt.
+func (o Options) audioKeepExts() []string {
+	if len(o.Cfg.Audio.KeepExts) > 0 {
+		return o.Cfg.Audio.KeepExts
+	}
+	web := false
+	for _, f := range o.Formats {
+		if f == "web" || f == "all" {
+			web = true
+			break
+		}
+	}
+	keep := audioconv.AutoKeepExts(web)
+	if f, ok := audioconv.ParseFormat(o.Cfg.Audio.Format); ok {
+		if !extInList(keep, f.Ext()) {
+			keep = append(keep, f.Ext())
+		}
+	}
+	return keep
+}
+
+// bitrateFor devuelve el bitrate efectivo de un formato (el fijado por el
+// build o el default del formato).
+func bitrateFor(f audioconv.Format, br int) int {
+	if br > 0 {
+		return br
+	}
+	return f.DefaultBitrate()
+}
+
+func extInList(exts []string, ext string) bool {
+	for _, e := range exts {
+		if strings.EqualFold(e, ext) {
+			return true
+		}
+	}
+	return false
 }

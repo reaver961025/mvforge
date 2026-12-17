@@ -11,7 +11,7 @@
 //	<project>/.mvforge-cache/
 //	  avif/<sha>.avif          — salida codificada
 //	  avif/<sha>.json          — {key, bytes, mtime}
-//	  audio/<sha>.ogg
+//	  audio/<sha>.ogg        (opus y vorbis viajan en .ogg; mp3 → .mp3, aac → .m4a)
 //	  audio/<sha>.json
 //
 // La clave (ver Key) mezcla el hash del contenido de origen con los
@@ -45,7 +45,7 @@ const (
 // cambia la salida: contenido del origen, calidad, effort y versión del
 // codificador.
 type Key struct {
-	Kind    string `json:"kind"`    // "avif" | "opus"
+	Kind    string `json:"kind"`    // "avif" | "opus" | "vorbis" | "mp3" | "aac"
 	SrcHash string `json:"src"`     // sha256 del archivo fuente
 	Params  string `json:"params"`  // "q=<q>;e=<effort>" o "br=<bitrate>"
 	Encoder string `json:"encoder"` // versión del codificador
@@ -101,10 +101,12 @@ func Open(projectDir string) (*Cache, error) {
 // Dir returns the cache root (diagnostics/doctor y limpieza manual).
 func (c *Cache) Dir() string { return c.dir }
 
-// subdirFor maps a Key.Kind to its subdirectory: "avif" → avif/, "opus" →
-// audio/ (el nombre del paso del pipeline, no el del formato).
+// subdirFor maps a Key.Kind to its subdirectory: "avif" → avif/; todos
+// los formatos de audio (opus/vorbis/mp3/aac) → audio/ (el nombre del paso
+// del pipeline, no el del formato).
 func subdirFor(kind string) string {
-	if kind == "opus" {
+	switch kind {
+	case "opus", "vorbis", "mp3", "aac":
 		return "audio"
 	}
 	return "avif"
@@ -148,8 +150,9 @@ func (c *Cache) Put(k Key, src, origName string) error {
 }
 
 // SizeBytes suma el tamaño de las entradas (para doctor y avisos de
-// limpieza). Recorre las subcarpetas por extensión de salida (.avif/.ogg):
-// el Kind "opus" se guarda bajo audio/ y "avif" bajo avif/.
+// limpieza). Recorre las subcarpetas por extensión de salida
+// (.avif/.ogg/.mp3/.m4a): los formatos de audio se guardan bajo audio/ y
+// "avif" bajo avif/.
 func (c *Cache) SizeBytes() int64 {
 	var total int64
 	for _, sub := range []string{"avif", "audio"} {
@@ -176,7 +179,7 @@ func (c *Cache) Prune() int64 {
 			// sin ficha .json al lado (mismo hash, extensión de salida):
 			// la entrada quedó huérfana de un build abortado
 			hasMeta := false
-			for _, ext := range []string{".avif", ".ogg"} {
+			for _, ext := range []string{".avif", ".ogg", ".mp3", ".m4a"} {
 				base := strings.TrimSuffix(e.Name(), ext)
 				if base != e.Name() {
 					if _, err := os.Stat(filepath.Join(c.dir, sub, base+".json")); err == nil {
@@ -197,9 +200,16 @@ func (c *Cache) Prune() int64 {
 	return freed
 }
 
+// extFor maps a Key.Kind to the extension of its cached output: opus y
+// vorbis viajan dentro de un contenedor .ogg; mp3 → .mp3; aac → .m4a.
 func extFor(kind string) string {
-	if kind == "opus" {
+	switch kind {
+	case "opus", "vorbis":
 		return ".ogg"
+	case "mp3":
+		return ".mp3"
+	case "aac":
+		return ".m4a"
 	}
 	return ".avif"
 }

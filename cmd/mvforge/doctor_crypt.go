@@ -21,10 +21,15 @@ func cmdDoctor(args []string) {
 	proj := loadProject(c)
 	cfg := loadCfg(c)
 
+	var audioKeep []string
+	if cfg.Audio.Enabled {
+		audioKeep = audioKeepFor(cfg)
+	}
 	rep, err := doctor.Run(proj.Root, doctor.Options{
 		Platform:      c.platform,
 		KeepSystemImg: cfg.Prune.KeepSystemImg,
 		KeepGlobs:     cfg.Prune.Keep,
+		AudioKeepExts: audioKeep,
 	})
 	if err != nil {
 		fatal("doctor: %v", err)
@@ -56,6 +61,17 @@ func cmdDoctor(args []string) {
 	printf("img:    %s", fmtExtStats(rep.Images))
 	printf("audio:  %s", fmtExtStats(rep.Audio))
 	printf("auditoría: %s", rep.Audit.Summary())
+	if len(rep.Audit.AudioDead) > 0 {
+		printf("audio no cargable (%d): referenciado por nombre pero el motor pide %s —",
+			len(rep.Audit.AudioDead), strings.Join(audioKeepFor(cfg), ", "))
+		for i, d := range rep.Audit.AudioDead {
+			if i >= 10 {
+				printf("  … y %d más", len(rep.Audit.AudioDead)-10)
+				break
+			}
+			printf("  %s", d)
+		}
+	}
 	if len(rep.BrokenRefs) > 0 {
 		printf("referencias rotas (%d):", len(rep.BrokenRefs))
 		for i, b := range rep.BrokenRefs {
@@ -139,9 +155,14 @@ func cmdPrune(args []string) {
 	c := parseCommon(args, false, false)
 	proj := loadProject(c)
 	cfg := loadCfg(c)
+	var audioKeep []string
+	if cfg.Audio.Enabled {
+		audioKeep = audioKeepFor(cfg)
+	}
 	rep, err := assetaudit.Audit(proj.Root, assetaudit.Options{
 		KeepSystemImg: cfg.Prune.KeepSystemImg,
 		KeepGlobs:     cfg.Prune.Keep,
+		AudioKeepExts: audioKeep,
 	})
 	if err != nil {
 		fatal("%v", err)
@@ -149,5 +170,16 @@ func cmdPrune(args []string) {
 	printf("%s — dry-run (usa 'build' para aplicar sobre el release):", rep.Summary())
 	for _, cand := range rep.Candidates {
 		printf("  %s", cand)
+	}
+	if len(rep.AudioDead) > 0 {
+		printf("audio referenciado en formato no cargable (el motor pide %s; quedará en silencio):",
+			strings.Join(audioKeepFor(cfg), ", "))
+		for i, d := range rep.AudioDead {
+			if i >= 10 {
+				printf("  … y %d más", len(rep.AudioDead)-10)
+				break
+			}
+			printf("  %s", d)
+		}
 	}
 }

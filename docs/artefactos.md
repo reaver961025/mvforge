@@ -9,8 +9,11 @@ proyecto original jamás se modifica:
 2. **(Si aplica) descifrado** — assets rpgmvp/rpgmvo/rpgmvm en claro.
 3. **AVIF** — PNG/JPG de `img/` → AVIF con calidad por subcarpeta (default 100,
    `pictures` 75) usando el avifenc vendorizado.
-4. **Audio** — `audio/*.wav` → OGG Opus 96k con el opusenc estático vendorizado
-   (los `.m4a` ya comprimidos se dejan).
+4. **Audio** — purga los duplicados en formatos que el motor nunca pide
+   (`.m4a`/`.mp3`/`.wav` referenciados por nombre: el motor pide `.ogg` en
+   escritorio) y transcodifica todo el audio al formato final
+   (`-audio-format opus|vorbis|mp3|aac`, `-audio-bitrate N`; `keep` mantiene
+   el WAV → OGG Opus 96k) con el opusenc estático vendorizado o ffmpeg.
 5. **Poda** — imágenes/audio no referenciados (incluido RTP sin usar) fuera del
    release; configurable con `keep` y `keep_system_img`.
 6. **Referencias** — el motor se parchea para cargar `.avif`, y los literales
@@ -91,8 +94,9 @@ DIR` para instalar el juego directamente en tu equipo durante el desarrollo.
 ## Tamaños esperados
 
 La reducción viene de la suma de: AVIF (img −79% medido en Claire's Quest),
-poda (−658 MB de RTP de audio sin usar en ese mismo juego), Opus 96k y
-compresión LZMA2/squashfs-xz. La contrapartida: los builds tardan (la
+poda (−658 MB de RTP de audio sin usar en ese mismo juego, más los
+duplicados `.m4a`/`.mp3`/`.wav` que el motor nunca carga), el audio final
+(Opus 64k por defecto, configurable) y compresión LZMA2/squashfs-xz. La contrapartida: los builds tardan (la
 conversión AVIF con effort alto es CPU-intensiva); usa `-level 0-3` o
 `compression = "fast"` para iterar rápido y guarda el `max` para el release
 final.

@@ -1,7 +1,8 @@
 # mvforge
 
 **Builds de releases mejorados para juegos RPG Maker MV** — una sola herramienta
-que convierte los gráficos a AVIF y el audio WAV a OGG Opus, reescribe todas las
+que convierte los gráficos a AVIF y el audio a un formato final configurable
+(Opus/Vorbis/MP3/AAC con bitrate a elección), reescribe todas las
 referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
 (Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
 un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.

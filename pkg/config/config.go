@@ -40,12 +40,31 @@ type Patches struct {
 	Enabled []string `toml:"enabled"`
 }
 
-// Audio controls WAV -> OGG Opus conversion.
+// Audio controls the audio stage: dead-format purge + final format
+// transcoding (v0.14).
 type Audio struct {
-	// Enabled converts audio/*.wav to .ogg (Opus 96k) on the staged copy.
+	// Enabled runs the audio step on the staged copy: purges audio files in
+	// formats the engine will never request on the target, converts
+	// WAV→OGG Opus (legacy) and transcodes to the final Format when set.
 	// It requires an encoder (third_party/audioconv or system ffmpeg/opusenc);
-	// when none is found the step is skipped with a warning.
+	// when none is found the transcode is skipped with a warning (the format
+	// purge still applies).
 	Enabled bool `toml:"enabled"`
+	// Format is the final audio format of the release: "" / "keep" (default —
+	// only WAV→OGG Opus, as in v0.13) or "opus" (OGG Opus), "vorbis"/"ogg",
+	// "mp3" or "aac"/"m4a" — every audio file is re-encoded to it. opus and
+	// vorbis travel inside ".ogg" so the unpatched engine loads them; mp3/aac
+	// patch AudioManager.audioFileExt (pkg/refrewrite) to request their
+	// extension.
+	Format string `toml:"format"`
+	// Bitrate is the target kbit/s (Opus is VBR around it). 0 = the format's
+	// default: opus 64, vorbis 80, mp3 96, aac 96. Legacy WAV→OGG keeps 96.
+	Bitrate int `toml:"bitrate"`
+	// KeepExts are the audio extensions the release keeps (format purge):
+	// referenced audio in any other extension is pruned (the engine requests
+	// these extensions at runtime). Empty = automatic: ".ogg" on desktop
+	// platforms, plus ".m4a" when the build includes the web format (Safari).
+	KeepExts []string `toml:"keep_exts"`
 }
 
 // Avif controls PNG/JPG -> AVIF conversion.
@@ -215,10 +234,47 @@ func (c *Config) Validate() error {
 	if c.Conversions.Effort < -1 || c.Conversions.Effort > 10 {
 		return fmt.Errorf("config: conversions.effort must be -1 (preset) or 0..10, got %d", c.Conversions.Effort)
 	}
+	if err := c.validateAudio(); err != nil {
+		return err
+	}
 	switch c.Package.Compression {
 	case "store", "fast", "normal", "max":
 	default:
 		return fmt.Errorf("config: package.compression must be store|fast|normal|max, got %q", c.Package.Compression)
+	}
+	return nil
+}
+
+// validateAudio normaliza y valida [audio]: format (con aliases ogg→vorbis y
+// m4a→aac), bitrate y keep_exts. La normalización muta la config para que el
+// pipeline compare siempre contra valores canónicos.
+func (c *Config) validateAudio() error {
+	c.Audio.Format = strings.ToLower(strings.TrimSpace(c.Audio.Format))
+	switch c.Audio.Format {
+	case "", "keep":
+		c.Audio.Format = ""
+	case "opus", "vorbis", "mp3", "aac":
+	case "ogg":
+		c.Audio.Format = "vorbis"
+	case "m4a":
+		c.Audio.Format = "aac"
+	default:
+		return fmt.Errorf("config: audio.format debe ser keep|opus|vorbis|mp3|aac, got %q", c.Audio.Format)
+	}
+	if c.Audio.Bitrate != 0 && (c.Audio.Bitrate < 8 || c.Audio.Bitrate > 512) {
+		return fmt.Errorf("config: audio.bitrate debe ser 0 (default del formato) o 8..512 kbit/s, got %d", c.Audio.Bitrate)
+	}
+	for i, e := range c.Audio.KeepExts {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if !strings.HasPrefix(e, ".") {
+			e = "." + e
+		}
+		switch e {
+		case ".ogg", ".m4a", ".mp3", ".wav", ".aac", ".flac", ".opus", ".aiff", ".aif", ".wma":
+		default:
+			return fmt.Errorf("config: audio.keep_exts contiene una extensión de audio desconocida %q", e)
+		}
+		c.Audio.KeepExts[i] = e
 	}
 	return nil
 }
