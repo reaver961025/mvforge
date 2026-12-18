@@ -47,6 +47,12 @@ type Encoder struct {
 	Kind string
 	// Path is the resolved binary path.
 	Path string
+	// ver cachea perezosamente la versión real del binario (-version):
+	// entra en la clave del caché de conversiones para que dos ffmpeg
+	// distintos (7.x vs 8.x, sistema vs vendorizado) nunca compartan
+	// resultados. verOnce garantiza que el binario se invoque una sola vez.
+	ver     string
+	verOnce sync.Once
 }
 
 // Format is the final audio format of a release.
@@ -193,7 +199,9 @@ func findKind(kind string) (*Encoder, error) {
 }
 
 // findAt resolves <root>/audioconv/<exe> across the vendored roots
-// (MVFORGE_THIRD_PARTY, third_party, junto al binario…).
+// (MVFORGE_THIRD_PARTY, third_party, junto al binario…); el fichero completo
+// o, si solo hay trozos .partNN (>100 MB partido para GitHub), el binario
+// reensamblado en el caché del usuario.
 func findAt(sub, exe string) (*Encoder, error) {
 	var roots []string
 	if v := os.Getenv("MVFORGE_THIRD_PARTY"); v != "" {
@@ -221,12 +229,45 @@ func findAt(sub, exe string) (*Encoder, error) {
 			return &Encoder{Kind: kind, Path: p}, nil
 		}
 	}
+	// v0.14.1: binario vendorizado partido en .partNN (ffmpeg pesa ~137 MB,
+	// por encima del límite de 100 MB de GitHub — igual que los paquetes
+	// CEF): reensamblar en streaming al caché del usuario y usarlo.
+	if p, err := assembleVendored(sub, exe); err == nil {
+		kind := strings.TrimSuffix(exe, filepath.Ext(exe))
+		if strings.HasPrefix(kind, "ffmpeg") {
+			kind = "ffmpeg"
+		}
+		return &Encoder{Kind: kind, Path: p}, nil
+	}
 	return nil, fmt.Errorf("audioconv: third_party/%s/%s no vendoreado", sub, exe)
 }
 
 // Name is a human-readable identity line.
 func (e *Encoder) Name() string {
 	return e.Kind + " (" + e.Path + ")"
+}
+
+// cacheTag identifica el codificador en las claves del caché de conversiones:
+// kind + versión real del binario (dos ffmpeg que producen bitstreams
+// distintos no deben compartir resultados). Si la versión no se puede leer
+// (-version/--version fallan), queda solo el kind.
+func (e *Encoder) cacheTag() string {
+	e.verOnce.Do(func() {
+		flag := "-version"
+		if e.Kind == "opusenc" {
+			flag = "--version"
+		}
+		if out, err := exec.CommandContext(context.Background(), e.Path, flag).CombinedOutput(); err == nil {
+			line, _, _ := strings.Cut(string(out), "\n")
+			if f := strings.Fields(line); len(f) >= 3 {
+				e.ver = f[2]
+			}
+		}
+	})
+	if e.ver == "" {
+		return e.Kind
+	}
+	return e.Kind + "/" + e.ver
 }
 
 // decodable reports whether the encoder can read srcExt input. opusenc only
@@ -314,9 +355,9 @@ type Opts struct {
 func (e *Encoder) ConvertTree(ctx context.Context, audioDir string, o Opts, parallelism int, dryRun bool, cache *convcache.Cache) ([]Result, error) {
 	var encVer string
 	if cache != nil {
-		// el codificador entra en la clave: cambiar opusenc→ffmpeg o la
-		// versión cambia el bitstream
-		encVer = e.Kind
+		// el codificador entra en la clave: cambiar opusenc→ffmpeg, la
+		// versión del binario o el formato cambia el bitstream
+		encVer = e.cacheTag()
 	}
 
 	legacy := o.Format == ""

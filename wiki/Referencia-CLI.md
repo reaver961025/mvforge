@@ -58,8 +58,9 @@ mvforge audio   -project DIR   # informe del paso de audio (dry-run)
 
 `audio` es un dry-run informativo: muestra qué duplicados de formato muerto
 purgaría el build (`.m4a`/`.mp3`/`.wav` que el motor nunca pide en el destino),
-el codificador disponible (ffmpeg transcodifica desde OGG/M4A/MP3; opusenc
-solo WAV/FLAC→Opus) y el plan de transcodificación completo
+el codificador disponible (el ffmpeg vendorizado de
+`third_party/audioconv` transcodifica desde OGG/M4A/MP3 en ambas
+plataformas; opusenc solo WAV/FLAC→Opus) y el plan de transcodificación completo
 (`-audio-format`/`-audio-bitrate` aplican igual que en `build`). El proyecto
 original no se modifica.
 

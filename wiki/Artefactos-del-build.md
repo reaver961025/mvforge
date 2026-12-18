@@ -13,7 +13,9 @@ proyecto original jamás se modifica:
    (`.m4a`/`.mp3`/`.wav` referenciados por nombre: el motor pide `.ogg` en
    escritorio) y transcodifica todo el audio al formato final
    (`-audio-format opus|vorbis|mp3|aac`, `-audio-bitrate N`; `keep` mantiene
-   el WAV → OGG Opus 96k) con el opusenc estático vendorizado o ffmpeg.
+   el WAV → OGG Opus 96k) con el ffmpeg vendorizado (ambas plataformas;
+   trozos `.partNN` reensamblados al caché en el primer uso), el
+   opusenc estático vendorizado (solo WAV/FLAC→Opus) o ffmpeg del sistema.
 5. **Poda** — imágenes/audio no referenciados (incluido RTP sin usar) fuera del
    release; configurable con `keep` y `keep_system_img`.
 6. **Referencias** — el motor se parchea para cargar `.avif`, y los literales
