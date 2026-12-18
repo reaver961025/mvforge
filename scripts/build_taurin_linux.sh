@@ -1,15 +1,18 @@
 #!/bin/bash
 # build_taurin_linux.sh — Compila el taurin vendorizado para Linux (Ubuntu 22.04,
 # glibc 2.35) enlazando contra el sysroot jammy desde el host.
-# Requisitos: rustup en ~/.cargo, chroot jammy en work/jammy (scripts/rebuild_jammy.sh).
+# Requisitos: rustup en ~/.cargo y el sysroot jammy en /home/z/my-project/work/jammy.
+#   Sysroot (espacio de usuario, sin root): python3 scripts/rebuild_jammy.py
+#   dav1d 1.5 vendido (glibc <=2.35):      bash scripts/build_dav1d_jammy.sh
 set -e
 cd "$(dirname "$0")/../third_party/taurin/src-tauri"
 REPO_ROOT="$(cd ../.. && pwd)"
 JAMMY=/home/z/my-project/work/jammy
 if [ ! -d "$JAMMY/usr/lib/x86_64-linux-gnu" ]; then
-  echo "ERROR: chroot jammy no encontrado en $JAMMY. Ejecuta scripts/rebuild_jammy.sh primero."
+  echo "ERROR: sysroot jammy no encontrado en $JAMMY. Ejecuta: python3 scripts/rebuild_jammy.py"
   exit 1
 fi
+if ! "$REPO_ROOT/../.."/scripts/jammy-cc -print-sysroot >/dev/null 2>&1; then :; fi
 if [ ! -x "$REPO_ROOT/../../scripts/jammy-cc" ]; then
   # scripts vive en el repo raíz de mvforge
   CC_WRAP="$(cd ../../.. && pwd)/scripts/jammy-cc"

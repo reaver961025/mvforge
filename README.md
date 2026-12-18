@@ -465,6 +465,33 @@ El repositorio vendoriza **todo**:
 Recompilar taurin: `scripts/build_taurin_linux.sh` (sysroot Ubuntu 22.04),
 `scripts/build_taurin_windows.sh` (cross mingw-w64).
 
+### Compatibilidad glibc del runtime Linux (wry)
+
+El `taurin` vendorizado se enlaza contra un **sysroot jammy** (Ubuntu 22.04,
+glibc 2.35) y requiere como máximo **GLIBC_2.34** (verificado con
+`objdump -T`); `libdav1d.so.7` también se compila contra ese sysroot
+(máx. 2.34). El binario NO requiere símbolos de glibc ≥ 2.35, así que corre
+en Ubuntu 22.04 y cualquier distro posterior (el techo real lo pone
+WebKitGTK 4.1, que jammy ya trae). Ir por debajo de 2.35 no es práctico para
+el runtime wry: las distros con glibc < 2.35 no incluyen webkit2gtk-4.1.
+
+Reproducir el sysroot en espacio de usuario (sin root ni chroot):
+
+```sh
+python3 scripts/rebuild_jammy.py        # rootfs jammy + cierre -dev en work/jammy
+bash scripts/build_dav1d_jammy.sh       # libdav1d.so.7 vendida (GLIBC ≤ 2.34)
+bash scripts/build_taurin_linux.sh      # taurin (GLIBC ≤ 2.34, rpath $ORIGIN)
+```
+
+`scripts/rebuild_jammy.py` resuelve el cierre de dependencias de los paquetes
+`-dev` contra los índices de jammy/jammy-updates/jammy-security, extrae los
+`.deb` con `dpkg-deb -x` y **reescribe los symlinks absolutos** del sysroot
+como relativos (si no, el enlace resolvería `.so` del host — p. ej. dbus de
+Debian trixie arrastra `sd_listen_fds` de systemd y el link falla o exige
+glibc nueva). Además de la verificación con `objdump -T`, la prueba
+end-to-end recomendada es ejecutar el release dentro del userland jammy
+(loader 2.35 + libs de jammy vía bind-mount en un `unshare -Ur --mount`).
+
 ## Tests
 
 ```sh
