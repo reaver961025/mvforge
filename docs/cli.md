@@ -13,7 +13,7 @@ Flags comunes a casi todos los subcomandos:
 | `-level` | 9 | Compresión 7z 0..9 (0=store, 1-3=fast, 4-5=normal, 6-9=max). |
 | `-preset` | `balanced` | Preset de compresión AVIF: `balanced` \| `fast` \| `max` (balanceado por defecto: buen ratio a velocidad usable). |
 | `-effort` | preset | Effort AVIF 0..10 fino (0 lento/mejor, 10 rápido; gana sobre el preset). |
-| `-cache` | `on` | Caché de conversiones `on` \| `off`: persiste AVIF/Opus en `<proyecto>/.mvforge-cache` para reutilizarlas entre builds y variantes. |
+| `-cache` | `on` | Caché de conversiones `on` \| `off`: persiste AVIF **y audio** (opus/vorbis/mp3/aac) junto al juego — nunca dentro del árbol (`<padre-del-root>/.mvforge-cache`; configurable con `[conversions] cache_dir` o la env `MVFORGE_CACHE_DIR`) — para reutilizarlas entre builds y variantes. |
 | `-audio-format` | `keep` | Formato final del audio: `keep` \| `opus` \| `vorbis` \| `mp3` \| `aac`. Con `keep` solo se convierten los WAV (a OGG Opus 96k); con un formato, TODO el audio se transcodifica a él y los duplicados por nombre se consolidan. Opus/Vorbis viajan dentro de `.ogg` (el motor los pide igual); mp3/aac reescriben `AudioManager.audioFileExt` a su extensión. |
 | `-audio-bitrate` | formato | Bitrate objetivo en kbit/s (Opus es VBR alrededor del valor). Defaults: opus 64, vorbis 80, mp3 96, aac 96. |
 
@@ -30,8 +30,8 @@ mvforge build -project DIR [-formats portable,web,sfx,deb,appimage,all] \
 Ejecuta el pipeline completo (ver [artefactos.md](artefactos.md) para la salida).
 Con `-variants es,en` se genera además un set de artefactos con sufijo por cada
 idioma usando `loc/<lang>.csv` (el paquete base no se toca y cada variante
-conserva su propio `install-<lang>.sh`). Las conversiones AVIF/Opus se
-cachean en `<proyecto>/.mvforge-cache`: builds repetidos y variantes de
+conserva su propio `install-<lang>.sh`). Las conversiones AVIF/audio se
+cachean fuera del árbol del juego (`<padre-del-root>/.mvforge-cache`, v0.14.3): builds repetidos y variantes de
 idioma reutilizan las conversiones anteriores (la clave mezcla hash del
 archivo + calidad + effort + versión de avifenc, así que cambiar un
 parámetro re-codifica y nunca se reusa una conversión con otros ajustes).

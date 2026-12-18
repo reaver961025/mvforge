@@ -104,7 +104,7 @@ para iterar rápido y guarda el `max` para el release
 
 Además, desde v0.12 los builds repetidos y las variantes de idioma no
 re-codifican nada: las conversiones AVIF/Opus se cachean en
-`<proyecto>/.mvforge-cache` (clave = hash del archivo + calidad + effort +
+`<padre-del-root>/.mvforge-cache` — v0.14.3: fuera del árbol del juego para que ninguna copia al release pueda arrastrarlo — (clave = hash del archivo + calidad + effort +
 versión de avifenc) y el caché se reutiliza entre builds. Solo el primer
 build paga el coste de codificar.
 final.

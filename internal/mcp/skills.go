@@ -92,9 +92,10 @@ Chroma: 4:4:4 para calidad ≥90, 4:2:0 por debajo.
 
 Presets de compresión (avifenc -s): balanced = effort 5 (ratio/tiempo
 equilibrados, default), fast = 8, max = 2. El effort explícito (config o
-CLI -effort) gana al preset. El caché de conversiones vive en
-<proyecto>/.mvforge-cache: la clave mezcla hash del archivo + calidad +
-effort + versión de avifenc — cambiar un parámetro re-codifica (nunca
+CLI -effort) gana al preset. El caché de conversiones (AVIF y audio) vive
+fuera del árbol del juego — <padre-del-root>/.mvforge-cache, nunca junto a
+index.html: la clave mezcla hash del archivo + calidad + effort + bitrate +
+versión de avifenc/codificador — cambiar un parámetro re-codifica (nunca
 reusa una conversión con otros ajustes) y los builds repetidos o las
 variantes de idioma reutilizan todo.
 `

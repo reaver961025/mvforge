@@ -261,6 +261,38 @@ Los comentarios de eventos, llamadas a script y notas de plugins **no** se
 extraen (traducirlos rompería el juego); la opción de condición (402) se
 sincroniza sola con su opción (102) al re-extraer.
 
+Novedades v0.14.3: **caché de audio con hits reales + releases sin caché ni
+basura del proyecto**. Dos correcciones motivadas por el release de Claire's
+Quest publicado con 88 MB de caché AVIF dentro de `www/` y un `README.md`/
+`package.json`/`.gitignore` ajenos al juego:
+
+- **La caché de conversiones (AVIF **y audio**) ya no vive dentro del árbol
+  del juego.** Ahora se abre en `<padre-del-root>/.mvforge-cache` — si el
+  proyecto se detecta como `<repo>/www`, el caché acaba en
+  `<repo>/.mvforge-cache`, jamás junto a `index.html` — y se puede fijar con
+  `[conversions] cache_dir` (relativo → al root del juego) o la env
+  `MVFORGE_CACHE_DIR`. El caché de **audio** (opus/vorbis/mp3/aac, clave =
+  hash del origen + formato + bitrate + versión del codificador) ya existía
+  desde v0.14.0 y ahora comparte la misma política de ubicación.
+- **Filtro de release `pkg/relfilter`**: las DOS copias del pipeline
+  (proyecto→staging y staging→release) y además los switches `-xr!` del 7z
+  excluyen todo lo que no pertenece a un juego RPG Maker MV, aunque el
+  proyecto de entrada lo lleve: la caché `.mvforge-cache`, **cualquier
+  dotfile/dotdir** (`.git`, `.gitignore`, `.DS_Store`…), **markdown**
+  (`README.md`, `CHANGELOG.markdown`), manifiestos de Node (`package.json`,
+  lockfiles, `node_modules`), ficheros del editor (`*.rpgproject`,
+  `*.rvdata2`), basura del SO (`Thumbs.db`, `desktop.ini`) y backups
+  (`*.bak`, `*~`). El motor solo consume `index.html` + `js/ data/ img/
+  audio/ fonts/ icon/ movies/ effects/ save/` — el release queda exactamente
+  con eso (más el runtime taurin y los lanzadores que genera mvforge).
+
+Novedades v0.14.2: **taurin Linux recompilado contra glibc ≤ 2.34** — el
+binario anterior exigía `GLIBC_2.38`/`2.39` y no arrancaba en Ubuntu 22.04.
+Rebuild con sysroot jammy en espacio de usuario (`scripts/rebuild_jammy.py`,
+sin root): `objdump -T` verifica max `GLIBC_2.34` (taurin) y `GLIBC_2.34`
+(libdav1d.so.7); prueba end-to-end dentro del userland jammy. Ver sección
+[Compatibilidad glibc](#compatibilidad-glibc-del-runtime-linux-wry).
+
 Novedades v0.14: **purga completa de formatos de audio + audio final
 configurable**. RPG Maker MV referencia el audio por *nombre sin extensión* y
 añade la extensión en runtime (`audioFileExt`: `.ogg` en escritorio, `.m4a`

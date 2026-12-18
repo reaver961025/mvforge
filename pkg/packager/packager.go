@@ -13,6 +13,7 @@ import (
         "runtime"
         "strings"
 
+        "github.com/reaver961025/mvforge/pkg/relfilter"
         "github.com/reaver961025/mvforge/pkg/taurinrt"
 )
 
@@ -310,15 +311,22 @@ func copyTree(src, dst string) error {
                 if err != nil {
                         return err
                 }
-                // La caché de conversiones (.mvforge-cache) es interna de
-                // mvforge y solo sirve para recompilar: no pertenece al
-                // release (podía añadir ~90 MB inútiles al 7z final).
-                if d.IsDir() && d.Name() == cacheDirName {
-                        return filepath.SkipDir
-                }
                 rel, err := filepath.Rel(src, p)
                 if err != nil {
                         return err
+                }
+                // v0.14.3: defensa en profundidad — el staging ya entra
+                // filtrado (pipeline.copyTree), pero nada que no pertenezca
+                // al juego (caché de conversiones, markdown, manifests de
+                // Node, dotfiles, basura del SO) debe poder llegar al
+                // release ni siquiera si otro paso lo siembra en staging.
+                if rel != "." {
+                        if d.IsDir() && relfilter.IsJunkDir(d.Name()) {
+                                return filepath.SkipDir
+                        }
+                        if !d.IsDir() && relfilter.IsJunkFile(d.Name()) {
+                                return nil
+                        }
                 }
                 target := filepath.Join(dst, rel)
                 if d.IsDir() {
