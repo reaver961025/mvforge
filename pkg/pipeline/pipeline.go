@@ -185,6 +185,15 @@ func Run(ctx context.Context, o Options) (*Result, error) {
         if err := copyTree(proj.Root, staging); err != nil {
                 return nil, fmt.Errorf("pipeline: copiando a staging: %w", err)
         }
+        // 3a) auditoría de la raíz: los ficheros sueltos junto a index.html
+        // que ningún texto del juego referencia (presets del generador del
+        // editor, notas del autor, tooling) son datos accesorios del
+        // proyecto de entrada — no llegan al release.
+        if dropped := relfilter.AuditRootFiles(staging, func(msg string) {
+                o.emitWarn(msg)
+        }); len(dropped) > 0 {
+                o.emit("stage", fmt.Sprintf("stage: %d ficheros sueltos de la raíz sin referencia eliminados (datos accesorios del proyecto)", len(dropped)), 0.085)
+        }
         res.StagingDir = staging
         res.StagedGame = staging
 
