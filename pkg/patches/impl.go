@@ -10,7 +10,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/errlog"
 )
 
-//go:embed resolution.js preloader.js nwshim.js
+//go:embed resolution.js preloader.js nwshim.js winpaths.js
 var assets embed.FS
 
 func mustRead(name string) string {
@@ -73,6 +73,26 @@ func nwshimPatch() *Patch {
 		AlwaysOn:    true,
 		Apply: func(root string) (bool, error) {
 			return injectHeadScript(root, "mvforge-nwshim", mustRead("nwshim.js"))
+		},
+	}
+}
+
+// winpathsPatch normalizes Windows-style separators in the fs/path modules
+// plugins obtain through require(). The mvforge runtimes (wry, cef) serve
+// the game through a virtual filesystem whose paths always use '/', on
+// every target platform, so plugins written only for NW.js on Windows
+// ('img\\ui\\Portraits\\') fail their existence checks outside Windows.
+// Always-on: it changes no engine behavior beyond making path inputs
+// separator-agnostic.
+func winpathsPatch() *Patch {
+	return &Patch{
+		ID:          "winpaths",
+		Name:        "rutas normalizadas por plataforma (separadores Windows→'/')",
+		Description: "Envuelve require('fs')/require('path') y normaliza '\\'→'/' en las rutas de entrada, en todas las plataformas destino: los plugins escritos solo para NW.js/Windows (p. ej. path.join(base, 'img\\\\ui\\\\Portraits\\\\' + file)) funcionan en el FS virtual de wry/cef sin tocar los scripts del juego.",
+		Version:     "1.0.0",
+		AlwaysOn:    true,
+		Apply: func(root string) (bool, error) {
+			return injectHeadScript(root, "mvforge-winpaths", mustRead("winpaths.js"))
 		},
 	}
 }

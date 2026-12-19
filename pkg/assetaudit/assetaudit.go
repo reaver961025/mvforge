@@ -20,6 +20,19 @@
 // referenced audio file whose extension the engine will not request becomes
 // a candidate — unless the corpus references it WITH the explicit extension
 // (a plugin loading audio/se/X.wav directly), in which case it is kept.
+//
+// v0.14.4 — dynamic folders: legacy plugins also pass a FOLDER literal to
+// the image loaders while composing the file name at runtime
+// (YEP_CoreEngine.js draws the menu portrait with
+// ImageManager.loadBitmap('img/ui/Portraits/', mood + '_' + outfit)); the
+// composed name never appears whole in the corpus, so Claire's Quest
+// shipped without its 90 outfit portraits and died on "Failed to load:
+// Defiance_Default.avif" when the menu opened. Folders detected as
+// dynamically loaded (a folder literal feeding the loader, or a folder
+// literal concatenated with an expression — forward or back slashes) are
+// kept WHOLE, except the engine-standard img/ folders, whose file names
+// live in data/*.json and whose composed names stay covered by the
+// dynamic-prefix rule.
 package assetaudit
 
 import (
@@ -50,6 +63,13 @@ type Report struct {
 	// appear in Candidates; the split exists so callers can warn the user.
 	// Empty when AudioKeepExts is unset.
 	AudioDead []string `json:"audio_dead,omitempty"`
+	// DynamicFolders (v0.14.4): custom img/audio folders detected as loaded
+	// with runtime-composed names. The prune keeps them whole, because the
+	// composed file names leave no trace in the corpus. DynamicKept counts
+	// the files saved by this rule (they are included in Referenced, never
+	// in Candidates).
+	DynamicFolders []string `json:"dynamic_folders,omitempty"`
+	DynamicKept    int      `json:"dynamic_kept,omitempty"`
 }
 
 // Options configures the audit.
@@ -107,6 +127,26 @@ func Audit(root string, o Options) (*Report, error) {
 			if len(p) >= 3 && strings.HasPrefix(base, p) {
 				used[base] = true
 				break
+			}
+		}
+	}
+
+	// Dynamic folders (v0.14.4): plugins that pass a folder literal to the
+	// loaders while composing the file name ("img/ui/Portraits/" + mood +
+	// '_' + outfit). The folder literal DOES appear in the corpus, the
+	// composed names never do, so the whole folder is kept. Engine-standard
+	// folders are excluded (their names live in data/*.json; keeping them
+	// whole would resurrect the default RTP).
+	if folders := dynamicFolders(corpus); len(folders) > 0 {
+		rep.DynamicFolders = folders
+		for _, a := range assets {
+			base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
+			if used[base] {
+				continue
+			}
+			if dynamicFolderKept(folders, relDir(root, a)) {
+				used[base] = true
+				rep.DynamicKept++
 			}
 		}
 	}
@@ -356,6 +396,14 @@ func (r *Report) Summary() string {
 	if len(r.AudioDead) > 0 {
 		s += fmt.Sprintf(" — %d de audio referenciado en formato que el motor no carga (ver avisos)", len(r.AudioDead))
 	}
+	if len(r.DynamicFolders) > 0 {
+		list := r.DynamicFolders
+		if len(list) > 4 {
+			list = append(append([]string{}, list[:4]...), "…")
+		}
+		s += fmt.Sprintf(" — %d conservados por carpetas de carga dinámica (%s)",
+			r.DynamicKept, strings.Join(list, ", "))
+	}
 	return s
 }
 
@@ -387,4 +435,98 @@ func dynamicPrefixes(corpus string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// engineImgFolders are the folders the RPG Maker MV engine loads from the
+// names stored in data/*.json (maps, database, System.json). Keeping any of
+// them whole would resurrect the default RTP, so the dynamic-folder rule
+// skips them; composed names from these folders remain covered by the
+// dynamic-prefix rule.
+var engineImgFolders = map[string]bool{
+	"img/animations": true, "img/battlebacks1": true, "img/battlebacks2": true,
+	"img/characters": true, "img/enemies": true, "img/faces": true,
+	"img/parallaxes": true, "img/pictures": true, "img/sv_actors": true,
+	"img/sv_enemies": true, "img/tilesets": true, "img/titles1": true,
+	"img/titles2": true, "img/system": true,
+}
+
+// dynFolderLoaderRe matches loader calls with a folder literal followed by a
+// NON-literal filename argument:
+//
+//	ImageManager.loadBitmap("img/ui/Portraits/", mood + '_' + outfit, 0, 0)
+//
+// The character class after the comma excludes quotes and spaces, so a call
+// with a literal filename ("img/pictures/X") does not trigger folder
+// keeping: base-name matching already covers those files.
+var dynFolderLoaderRe = regexp.MustCompile(
+	`\.load(?:Bitmap|Picture|Face|Character|SvActor|SvEnemy|Enemy|Parallax|Battleback1|Battleback2|Tileset|Title1|Title2|Animation)` +
+		`\s*\(\s*(?:"((?:img|audio)/[A-Za-z0-9_ %!$./\-]+)"|'((?:img|audio)/[A-Za-z0-9_ %!$./\-]+)')\s*,\s*[^'"\s)]`)
+
+// dynFolderConcatRe matches a folder literal (img/… or audio/…) concatenated
+// with a runtime expression:
+//
+//	path.join(base, 'img/ui/Portraits/' + fileName + '.png')
+//
+// It runs over a backslash-normalized copy of the corpus, so Windows-style
+// literals written as 'img\\ui\\Portraits\\' in the plugin source are
+// detected as well.
+var dynFolderConcatRe = regexp.MustCompile(
+	`(?:"((?:img|audio)/[A-Za-z0-9_ %!$./\-]+/)"|'((?:img|audio)/[A-Za-z0-9_ %!$./\-]+/)')\s*\+`)
+
+// dynamicFolders extracts the custom folders the game loads with
+// runtime-composed names: unique, sorted, no trailing slash, collapsed
+// separators, engine-standard folders removed.
+func dynamicFolders(corpus string) []string {
+	scan := strings.ReplaceAll(corpus, "\\", "/")
+	seen := map[string]bool{}
+	add := func(raw string) {
+		f := strings.TrimRight(raw, "/")
+		for strings.Contains(f, "//") {
+			f = strings.ReplaceAll(f, "//", "/")
+		}
+		if f == "" || f == "img" || f == "audio" || engineImgFolders[f] {
+			return
+		}
+		seen[f] = true
+	}
+	for _, m := range dynFolderLoaderRe.FindAllStringSubmatch(scan, -1) {
+		if m[1] != "" {
+			add(m[1])
+		} else {
+			add(m[2])
+		}
+	}
+	for _, m := range dynFolderConcatRe.FindAllStringSubmatch(scan, -1) {
+		if m[1] != "" {
+			add(m[1])
+		} else {
+			add(m[2])
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for f := range seen {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// relDir returns the slash-separated parent directory of p relative to root.
+func relDir(root, p string) string {
+	r, err := filepath.Rel(root, p)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Dir(r))
+}
+
+// dynamicFolderKept reports whether dir is a detected dynamic folder or
+// lives under one.
+func dynamicFolderKept(folders []string, dir string) bool {
+	for _, f := range folders {
+		if dir == f || strings.HasPrefix(dir, f+"/") {
+			return true
+		}
+	}
+	return false
 }

@@ -75,9 +75,14 @@ type Report struct {
 	Audio          ExtStats             `json:"audio"`
 	Audit          *assetaudit.Report   `json:"audit"`
 	BrokenRefs     []string             `json:"broken_refs"`
-	Webview        *webviewcheck.Result `json:"webview"`
-	Runtime        string               `json:"runtime"`
-	Warnings       []string             `json:"warnings"`
+	// WindowsPaths (v0.14.4): JS files that build asset/save paths with
+	// Windows separators. The always-on winpaths patch normalizes them at
+	// runtime for the target platform; the list documents which plugins
+	// depend on it.
+	WindowsPaths []string             `json:"windows_paths,omitempty"`
+	Webview      *webviewcheck.Result `json:"webview"`
+	Runtime      string               `json:"runtime"`
+	Warnings     []string             `json:"warnings"`
 }
 
 // Verdict classifies the run: "ok", "avisos" or "problemas".
@@ -115,6 +120,7 @@ func Run(root string, o Options) (*Report, error) {
 	}
 
 	rep.BrokenRefs = brokenRefs(proj.Root)
+	rep.WindowsPaths = windowsPathFiles(proj.Root)
 
 	wv := webviewcheck.Check()
 	rep.Webview = &wv
@@ -275,6 +281,38 @@ var (
 	pictureDirs   = []string{"img/pictures"}
 	audioDirs     = []string{"audio/bgm", "audio/bgs", "audio/me", "audio/se"}
 )
+
+// windowsPathFiles lists the JS files that build asset/save paths with
+// Windows separators (backslash literals around img/audio). v0.14.4: the
+// always-on winpaths patch normalizes them at runtime for the target
+// platform; the list documents which plugins depend on it.
+func windowsPathFiles(root string) []string {
+	patterns := []string{`\img\`, `img\\`, `\\img`, `\audio\`, `audio\\`, `\\audio`}
+	var out []string
+	_ = filepath.WalkDir(filepath.Join(root, "js"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(p), ".js") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		s := string(b)
+		for _, pat := range patterns {
+			if strings.Contains(s, pat) {
+				rel, rerr := filepath.Rel(root, p)
+				if rerr != nil {
+					rel = p
+				}
+				out = append(out, filepath.ToSlash(rel))
+				break
+			}
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out
+}
 
 // brokenRefs finds names referenced by the data JSON that have no file on
 // disk: known System.json-style keys, event codes 101 (face), 231 (picture)

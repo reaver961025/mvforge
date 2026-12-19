@@ -72,6 +72,21 @@ func cmdDoctor(args []string) {
 			printf("  %s", d)
 		}
 	}
+	if len(rep.Audit.DynamicFolders) > 0 {
+		printf("carpetas de carga dinámica (%d): %s", len(rep.Audit.DynamicFolders),
+			strings.Join(rep.Audit.DynamicFolders, ", "))
+		printf("  se conservan enteras en la poda (%d archivos salvados por la regla)", rep.Audit.DynamicKept)
+	}
+	if len(rep.WindowsPaths) > 0 {
+		printf("rutas estilo Windows en %d archivos JS (el parche winpaths las normaliza en runtime):", len(rep.WindowsPaths))
+		for i, w := range rep.WindowsPaths {
+			if i >= 10 {
+				printf("  … y %d más", len(rep.WindowsPaths)-10)
+				break
+			}
+			printf("  %s", w)
+		}
+	}
 	if len(rep.BrokenRefs) > 0 {
 		printf("referencias rotas (%d):", len(rep.BrokenRefs))
 		for i, b := range rep.BrokenRefs {

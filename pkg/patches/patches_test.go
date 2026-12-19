@@ -21,7 +21,8 @@ func TestRegistryShape(t *testing.T) {
 		}
 		seen[p.ID] = true
 	}
-	if patches.Get("errlog") == nil || patches.Get("resolution") == nil || patches.Get("preload") == nil {
+	if patches.Get("errlog") == nil || patches.Get("resolution") == nil || patches.Get("preload") == nil ||
+		patches.Get("winpaths") == nil || patches.Get("nwshim") == nil {
 		t.Errorf("faltan parches esperados; IDs = %v", patches.IDs())
 	}
 	if patches.Get("noexiste") != nil {
@@ -30,25 +31,70 @@ func TestRegistryShape(t *testing.T) {
 }
 
 func TestSelectDefaultsAndOptIn(t *testing.T) {
-	// siempre-on (resolution, nwshim) + errlog con su switch legacy
+	// siempre-on (resolution, winpaths, nwshim) + errlog con su switch legacy
 	sel := patches.Select(true, nil)
-	if len(sel) != 3 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "nwshim" {
+	if len(sel) != 4 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "winpaths" || ids(sel)[3] != "nwshim" {
 		t.Fatalf("default = %v", ids(sel))
 	}
-	// resolution y nwshim son AlwaysOn: aplican sin opt-in ni errlog
+	// resolution, winpaths y nwshim son AlwaysOn: aplican sin opt-in ni errlog
 	sel = patches.Select(false, nil)
-	if len(sel) != 2 || ids(sel)[0] != "resolution" || ids(sel)[1] != "nwshim" {
+	if len(sel) != 3 || ids(sel)[0] != "resolution" || ids(sel)[1] != "winpaths" || ids(sel)[2] != "nwshim" {
 		t.Fatalf("always-on = %v", ids(sel))
 	}
 	// opt-in de preload; los IDs desconocidos se ignoran
 	sel = patches.Select(false, []string{"preload", "desconocido"})
-	if got := ids(sel); len(got) != 3 || got[0] != "resolution" || got[1] != "nwshim" || got[2] != "preload" {
+	if got := ids(sel); len(got) != 4 || got[0] != "resolution" || got[1] != "winpaths" || got[2] != "nwshim" || got[3] != "preload" {
 		t.Fatalf("opt-in = %v", got)
 	}
 	// errlog sigue activo si su switch legacy está on y también se lista
 	sel = patches.Select(true, []string{"errlog"})
-	if len(sel) != 3 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "nwshim" {
+	if len(sel) != 4 || ids(sel)[0] != "errlog" || ids(sel)[1] != "resolution" || ids(sel)[2] != "winpaths" || ids(sel)[3] != "nwshim" {
 		t.Fatalf("combinado = %v", ids(sel))
+	}
+}
+
+// winpaths: script de cabecera inyectado antes de los scripts del juego,
+// idempotente, y AlwaysOn (rutas estilo Windows rompen el FS virtual de
+// wry/cef en cualquier plataforma).
+func TestApplyWinpaths(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	root := m.Root
+
+	p := patches.Get("winpaths")
+	if !p.AlwaysOn {
+		t.Errorf("winpaths debía ser AlwaysOn")
+	}
+	changed, err := p.Apply(root)
+	if err != nil || !changed {
+		t.Fatalf("winpaths apply: changed=%v err=%v", changed, err)
+	}
+	index, err := os.ReadFile(filepath.Join(root, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(index)
+	if !strings.Contains(src, "__MVFORGE_WINPATHS__") {
+		t.Errorf("index.html sin el script winpaths")
+	}
+	if !strings.Contains(src, "mvforge-winpaths") {
+		t.Errorf("index.html sin el marcador mvforge-winpaths")
+	}
+	// idempotente
+	changed, err = p.Apply(root)
+	if err != nil || changed {
+		t.Errorf("winpaths reaplicado: changed=%v err=%v", changed, err)
+	}
+	// el script normaliza separadores y cubre ambos runtimes (cef: define un
+	// hook sobre require; wry: parchea los módulos de node_compat)
+	wpRaw, err := os.ReadFile("winpaths.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wp := string(wpRaw)
+	for _, want := range []string{"replace(/\\\\+/g", "require.cache", "defineProperty"} {
+		if !strings.Contains(wp, want) {
+			t.Errorf("winpaths.js sin %q", want)
+		}
 	}
 }
 

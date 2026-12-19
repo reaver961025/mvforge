@@ -261,6 +261,35 @@ Los comentarios de eventos, llamadas a script y notas de plugins **no** se
 extraen (traducirlos rompería el juego); la opción de condición (402) se
 sincroniza sola con su opción (102) al re-extraer.
 
+Novedades v0.14.4: **carpetas de carga dinámica en la poda + rutas
+normalizadas por plataforma destino**. Dos correcciones motivadas por el
+release Linux de Claire's Quest que moría con «Failed to load:
+img/ui/Portraits/Defiance_Default.avif» al abrir el menú con Escape:
+
+- **Poda: conservación de carpetas cargadas con nombres compuestos.** Los
+  plugins legacy pasan un literal de carpeta al cargador y componen el
+  nombre del archivo en runtime (`ImageManager.loadBitmap('img/ui/Portraits/',
+  mood + '_' + outfit)`); el nombre compuesto nunca aparece en el corpus de
+  referencias y la poda eliminaba los 90 retratos de atuendo del juego. La
+  auditoría ahora detecta esas carpetas (literal de carpeta alimentando el
+  cargador, o literal de carpeta concatenado con una expresión — con `/` o
+  con `\`) y las conserva enteras; las carpetas estándar del motor
+  (`img/pictures`, `img/faces`, …) quedan excluidas porque sus nombres viven
+  en `data/*.json` y el prefijo dinámico de nombres ya las cubre. El
+  resumen del build y `mvforge doctor` muestran qué carpetas se conservaron
+  por esta regla y cuántos archivos salvó.
+- **Parche `winpaths` (always-on): separadores según la plataforma del
+  release.** Los plugins escritos solo para NW.js/Windows construyen rutas
+  con `\` (`path.join(base, 'img\\ui\\Portraits\\' + file)`), pero el FS
+  virtual de los runtimes mvforge (wry/cef) usa `/` en TODAS las
+  plataformas: la comprobación `StorageManager.checkFileExistence` fallaba
+  siempre fuera de Windows y el menú caía al atuendo por defecto. El parche
+  inyectado en `<head>` envuelve `require('fs')`/`require('path')` y
+  normaliza los separadores de las rutas de entrada (nunca los datos
+  guardados); `node_compat.js` de taurin también lo hace de origen para
+  futuras recompilaciones del runtime. `mvforge doctor` lista los archivos
+  JS que dependen del parche.
+
 Novedades v0.14.3: **caché de audio con hits reales + releases sin caché ni
 basura del proyecto**. Dos correcciones motivadas por el release de Claire's
 Quest publicado con 88 MB de caché AVIF dentro de `www/` y un `README.md`/
