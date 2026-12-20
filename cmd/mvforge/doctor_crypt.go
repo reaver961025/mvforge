@@ -154,7 +154,7 @@ func cmdCrypt(mode rpgmvcrypt.Mode, args []string) {
 	}
 
 	st, err := rpgmvcrypt.Run(context.Background(), rpgmvcrypt.Options{
-		Root: proj.Root, Mode: mode, Key: k,
+		Root: proj.Root, Mode: mode, Key: k, Engine: proj.Spec(),
 		RemoveSource: *remove, UpdateSystem: *updateSystem,
 	})
 	if err != nil {

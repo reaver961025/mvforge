@@ -57,10 +57,16 @@ func init() {
 		ImageExtensions:         []string{".png", ".jpg", ".jpeg"},
 		SystemFolderKeep:        []string{"img/system"},
 		AudioDirsInside:         []string{"bgm", "bgs", "me", "se"},
+		// Cifrado del editor MZ: mismo algoritmo que MV (cabecera RPGMV +
+		// XOR de los primeros 16 bytes del cuerpo con la clave de
+		// System.json — verificado contra rmmz_core.js
+		// Decrypter.decryptArrayBuffer y contra un juego real), pero las
+		// extensiones cifradas son la plana + "_" (img/aa01.png_,
+		// audio/bgm/Theme1.ogg_).
 		EncryptExts: map[string]string{
-			".rpgmvp": ".png",
-			".rpgmvo": ".ogg",
-			".rpgmvm": ".m4a",
+			".png_": ".png",
+			".ogg_": ".ogg",
+			".m4a_": ".m4a",
 		},
 		MetaFn: mzMeta,
 	})

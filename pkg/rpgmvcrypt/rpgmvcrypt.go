@@ -23,6 +23,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/reaver961025/mvforge/pkg/engine"
 )
 
 // HeaderLength es el tamaño de la cabecera RPGMV (y de la zona XOR del cuerpo).
@@ -136,18 +138,33 @@ const (
 )
 
 // plainExt mapea la extensión encriptada a la plana (y al revés vía
-// encryptedExt).
+// encryptedExt): el formato MV. MZ usa la plana + "_" (ver engine.Spec).
 var plainExt = map[string]string{
 	".rpgmvp": ".png",
 	".rpgmvo": ".ogg",
 	".rpgmvm": ".m4a",
 }
 
-// encryptedExt mapea la extensión plana a la encriptada.
+// encryptedExt mapea la extensión plana a la encriptada (MV).
 var encryptedExt = map[string]string{
 	".png": ".rpgmvp",
 	".ogg": ".rpgmvo",
 	".m4a": ".rpgmvm",
+}
+
+// extMaps devuelve los mapas de extensión según el motor: el Spec lo declara
+// (MZ: .png_/.ogg_/.m4a_) o nil mantiene el histórico de MV.
+func extMaps(spec *engine.Spec) (plain, encrypted map[string]string) {
+	plain, encrypted = plainExt, encryptedExt
+	if spec != nil && len(spec.EncryptExts) > 0 {
+		plain = make(map[string]string, len(spec.EncryptExts))
+		encrypted = make(map[string]string, len(spec.EncryptExts))
+		for enc, pl := range spec.EncryptExts {
+			plain[strings.ToLower(enc)] = pl
+			encrypted[strings.ToLower(pl)] = strings.ToLower(enc)
+		}
+	}
+	return plain, encrypted
 }
 
 // magicPlain devuelve la firma esperada del formato plano de una extensión.
@@ -255,7 +272,7 @@ func ConvertFile(src, dst string, mode Mode, k Key) error {
 	return os.WriteFile(dst, out, 0o644)
 }
 
-// Options define una pasada de cifrado/descifrado sobre un proyecto MV.
+// Options define una pasada de cifrado/descifrado sobre un proyecto MV/MZ.
 type Options struct {
 	// Root es la raíz del proyecto (la carpeta con index.html, js/, data/).
 	Root string
@@ -263,6 +280,9 @@ type Options struct {
 	Mode Mode
 	// Key es la clave de 16 bytes (de System.json o -key).
 	Key Key
+	// Engine es el Spec del motor: define las extensiones cifradas (MV:
+	// .rpgmvp/.rpgmvo/.rpgmvm; MZ: .png_/.ogg_/.m4a_). nil = MV (histórico).
+	Engine *engine.Spec
 	// RemoveSource borra el archivo original tras convertirlo con éxito.
 	RemoveSource bool
 	// UpdateSystem ajusta hasEncryptedImages/hasEncryptedAudio en System.json.
@@ -291,6 +311,7 @@ func (s Stats) Summary() string {
 // destinos ya existentes se saltan.
 func Run(ctx context.Context, o Options) (Stats, error) {
 	var st Stats
+	plain, encrypted := extMaps(o.Engine)
 	for _, sub := range []string{"img", "audio"} {
 		dir := filepath.Join(o.Root, sub)
 		info, err := os.Stat(dir)
@@ -308,9 +329,9 @@ func Run(ctx context.Context, o Options) (Stats, error) {
 			var target string
 			switch o.Mode {
 			case DecryptMode:
-				target = plainExt[ext]
+				target = plain[ext]
 			case EncryptMode:
-				target = encryptedExt[ext]
+				target = encrypted[ext]
 			}
 			if target == "" {
 				return nil

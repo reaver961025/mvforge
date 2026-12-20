@@ -126,7 +126,7 @@ func addCryptTool(s *mcp.Server, name, desc string, mode rpgmvcrypt.Mode) {
 				update = *in.UpdateSystem
 			}
 			st, err := rpgmvcrypt.Run(ctx, rpgmvcrypt.Options{
-				Root: proj.Root, Mode: mode, Key: k,
+				Root: proj.Root, Mode: mode, Key: k, Engine: proj.Spec(),
 				RemoveSource: in.RemoveSource, UpdateSystem: update,
 			})
 			if err != nil {
