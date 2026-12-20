@@ -1,11 +1,11 @@
 package installer_test
 
 import (
-	"os/exec"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"

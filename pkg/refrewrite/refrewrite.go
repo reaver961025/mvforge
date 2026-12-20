@@ -3,9 +3,11 @@
 //
 // Three layers of defense:
 //
-//  1. Engine patches: the standard RPG Maker MV loader functions build URLs as
-//     folder + encodeURIComponent(filename) + '.png'; the suffix is switched to
-//     '.avif' so every extension-less data reference resolves to the new files.
+//  1. Engine patches: the standard RPG Maker loader functions build URLs as
+//     folder + encode(filename) + '.png'; the suffix is switched to '.avif'
+//     so every extension-less data reference resolves to the new files. The
+//     exact pattern (encodeURIComponent in MV, Utils.encodeURI in MZ) comes
+//     from the engine Spec.
 //  2. Literal rewrites: any quoted occurrence of "Name.png"/"Name.jpg" in
 //     data/*.json, js/**/*.js and index.html whose Name exists as an .avif in
 //     img/ is rewritten to "Name.avif" (covers plugin parameters and custom
@@ -22,6 +24,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/reaver961025/mvforge/pkg/engine"
 )
 
 // Stats summarizes a rewrite run.
@@ -32,21 +36,24 @@ type Stats struct {
 	RemainingRefs []string `json:"remaining_refs"` // file:line:text of leftover .png/.jpg references (informational)
 }
 
-// Rewrite applies all reference rewrites to the project rooted at root.
-// img/ must already contain the .avif files (and may or may not still contain
-// the originals). It is idempotent: running it twice changes nothing.
-func Rewrite(root string) (*Stats, error) {
-	names, err := collectAVIFNames(filepath.Join(root, "img"))
+// Rewrite applies all reference rewrites to the project rooted at root
+// using the loader pattern of the given engine spec. img/ must already
+// contain the .avif files (and may or may not still contain the
+// originals). It is idempotent: running it twice changes nothing.
+func Rewrite(root string, spec *engine.Spec) (*Stats, error) {
+	names, err := collectAVIFNames(filepath.Join(root, spec.ImageDir))
 	if err != nil {
 		return nil, err
 	}
 	st := &Stats{}
+	rewrite := newLoaderPatcher(spec)
 
-	// 1) engine patches on js/rpg_managers.js (or whichever js file holds the loader)
-	engineFiles := []string{filepath.Join(root, "js", "rpg_managers.js")}
+	// 1) engine patches on the managers file (or whichever js file holds
+	// the loader)
+	engineFiles := []string{filepath.Join(root, spec.ManagersFile)}
 	for _, f := range engineFiles {
 		if b, err := os.ReadFile(f); err == nil {
-			nb, patched := patchEngineLoader(string(b))
+			nb, patched := rewrite.patchEngineLoader(string(b))
 			if patched {
 				if err := os.WriteFile(f, []byte(nb), 0o644); err != nil {
 					return nil, err
@@ -70,13 +77,13 @@ func Rewrite(root string) (*Stats, error) {
 		out, n := rw.rewrite(src)
 		// engine suffix pattern inside any file (covers plugins that copy the
 		// core loader, e.g. request/reserve variants in plugin code)
-		out, patched := patchEngineLoader(out)
+		out, patched := rewrite.patchEngineLoader(out)
 		if out != src {
 			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
 				return nil, err
 			}
 			st.FilesChanged++
-			if patched && filepath.Base(f) != "rpg_managers.js" {
+			if patched && filepath.Base(f) != filepath.Base(spec.ManagersFile) {
 				st.EnginePatches = append(st.EnginePatches,
 					fmt.Sprintf("%s: loader suffix patched to .avif", rel(f, root)))
 			}
@@ -98,14 +105,37 @@ func Rewrite(root string) (*Stats, error) {
 	return st, nil
 }
 
-// loaderRe matches "folder + encodeURIComponent(filename) + '.png'" — the
-// three standard MV entry points (loadBitmap, reserveBitmap, requestBitmap)
-// and plugin copies of that pattern. Both quote styles are covered.
-var loaderRe = regexp.MustCompile(`(encodeURIComponent\((?:filename|name)\)\s*\+\s*)(['"])\.png['"]`)
+// loaderPatcher parchea el sufijo de extensión del ImageManager según el
+// patrón que el Spec del motor declara (MV: encodeURIComponent + '.png';
+// MZ: Utils.encodeURI + ".png"). Sin Spec (tests legacy) usa el patrón MV.
+type loaderPatcher struct {
+	re       *regexp.Regexp
+	replace  string
+	managers string
+}
+
+func newLoaderPatcher(spec *engine.Spec) *loaderPatcher {
+	lp := &loaderPatcher{
+		// patrón MV (histórico, kept as default)
+		re:      regexp.MustCompile(`(encodeURIComponent\((?:filename|name)\)\s*\+\s*)(['"])\.png['"]`),
+		replace: `${1}${2}.avif${2}`,
+	}
+	if spec != nil && spec.ImageLoaderPattern != "" {
+		lp.re = regexp.MustCompile(spec.ImageLoaderPattern)
+		lp.replace = spec.ImageLoaderReplace
+		if lp.replace == "" {
+			lp.replace = `${1}${2}.avif${2}`
+		}
+	}
+	if spec != nil {
+		lp.managers = spec.ManagersFile
+	}
+	return lp
+}
 
 // patchEngineLoader switches the '.png' suffix to '.avif' in loader patterns.
-func patchEngineLoader(src string) (string, bool) {
-	out := loaderRe.ReplaceAllString(src, `${1}${2}.avif${2}`)
+func (lp *loaderPatcher) patchEngineLoader(src string) (string, bool) {
+	out := lp.re.ReplaceAllString(src, lp.replace)
 	return out, out != src
 }
 
@@ -464,16 +494,17 @@ func rewriteAudioLiterals(root string, st *Stats) error {
 // stage transcodes to opus/vorbis —".ogg"—, mp3 —".mp3"— or aac —".m4a"—).
 //
 //  1. Engine patch: AudioManager.audioFileExt picks '.ogg' or '.m4a' at
-//     runtime from the webview's codec support; with a final format pinned
-//     by the build both literals are rewritten to the target extension so
-//     the engine always requests files that exist.
+//     runtime from the webview's codec support (MV; MZ always returns
+//     '.ogg'); with a final format pinned by the build every declared
+//     literal is rewritten to the target extension so the engine always
+//     requests files that exist.
 //  2. Literal rewrites: any quoted "Name.<audio ext>" whose Name exists as a
 //     converted target-ext file (and no longer as any other audio extension)
 //     is rewritten to "Name.<target ext>", covering plugin parameters with
 //     explicit extensions.
 //
 // It is idempotent and only touches js/, data/ and index.html text.
-func RewriteAudio(root string, targetExt string) (*Stats, error) {
+func RewriteAudio(root string, spec *engine.Spec, targetExt string) (*Stats, error) {
 	st := &Stats{}
 	if targetExt == "" {
 		targetExt = ".ogg"
@@ -483,8 +514,14 @@ func RewriteAudio(root string, targetExt string) (*Stats, error) {
 		targetExt = "." + targetExt
 	}
 
-	// 1) engine patch: force audioFileExt to the release extension.
-	nPatched, err := patchAudioFileExt(root, targetExt)
+	// 1) engine patch: force audioFileExt to the release extension. Los
+	// literales que el motor declara (MV '.ogg'/'.m4a', MZ '.ogg') son los
+	// candidatos a reescribir.
+	literals := []string{".ogg", ".m4a"}
+	if spec != nil && len(spec.AudioFileExtLiterals) > 0 {
+		literals = spec.AudioFileExtLiterals
+	}
+	nPatched, err := patchAudioFileExt(root, literals, targetExt)
 	if err != nil {
 		return nil, err
 	}
@@ -531,12 +568,24 @@ var audioRewriteExts = []string{".aiff", ".aif", ".flac", ".m4a", ".mp3", ".wav"
 // the window — accepted trade-off for not needing a JS parser.
 var audioFileExtWindow = regexp.MustCompile(`(?si)audiofileext.{0,300}`)
 
-var quotedOggM4aRe = regexp.MustCompile(`(['"])\.(?:ogg|m4a)(['"])`)
+// quotedAudioLiteralRe construye la regex de literales de extensión citados
+// a partir de la lista que declara el motor (MV: .ogg/.m4a, MZ: .ogg).
+func quotedAudioLiteralRe(literals []string) *regexp.Regexp {
+	if len(literals) == 0 {
+		literals = []string{".ogg", ".m4a"}
+	}
+	alts := make([]string, 0, len(literals))
+	for _, l := range literals {
+		alts = append(alts, regexp.QuoteMeta(strings.TrimPrefix(strings.ToLower(l), ".")))
+	}
+	return regexp.MustCompile(`(['"])\.(?:` + strings.Join(alts, "|") + `)(['"])`)
+}
 
-// patchAudioFileExt rewrites the quoted '.ogg'/'.m4a' literals following
-// every "audioFileExt" occurrence across js/ to targetExt. Returns the number
-// of files changed.
-func patchAudioFileExt(root string, targetExt string) (int, error) {
+// patchAudioFileExt rewrites the quoted audio-extension literals declared
+// by the engine following every "audioFileExt" occurrence across js/ to
+// targetExt. Returns the number of files changed.
+func patchAudioFileExt(root string, literals []string, targetExt string) (int, error) {
+	litRe := quotedAudioLiteralRe(literals)
 	var files []string
 	_ = filepath.WalkDir(filepath.Join(root, "js"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() && strings.ToLower(filepath.Ext(path)) == ".js" {
@@ -551,7 +600,7 @@ func patchAudioFileExt(root string, targetExt string) (int, error) {
 			continue
 		}
 		src := string(b)
-		out, n := patchAudioFileExtString(src, targetExt)
+		out, n := patchAudioFileExtString(src, litRe, targetExt)
 		if n > 0 && out != src {
 			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
 				return changed, err
@@ -562,12 +611,12 @@ func patchAudioFileExt(root string, targetExt string) (int, error) {
 	return changed, nil
 }
 
-func patchAudioFileExtString(src, targetExt string) (string, int) {
+func patchAudioFileExtString(src string, litRe *regexp.Regexp, targetExt string) (string, int) {
 	n := 0
 	out := audioFileExtWindow.ReplaceAllStringFunc(src, func(m string) string {
-		nm := quotedOggM4aRe.ReplaceAllString(m, "$1"+targetExt+"$2")
+		nm := litRe.ReplaceAllString(m, "$1"+targetExt+"$2")
 		if nm != m {
-			n += len(quotedOggM4aRe.FindAllString(m, -1))
+			n += len(litRe.FindAllString(m, -1))
 		}
 		return nm
 	})

@@ -51,11 +51,19 @@ var (
 // is safe on minimal projects.
 func Detect(root string) *Info {
 	info := &Info{}
-	if b, err := os.ReadFile(filepath.Join(root, "js", "rpg_core.js")); err == nil {
-		if m := rpgmakerVerRe.FindSubmatch(b); m != nil {
-			info.RpgMakerVersion = string(m[1])
+	// v0.15: el core puede ser MV (js/rpg_core.js) o MZ (js/rmmz_core.js);
+	// ambos declaran Utils.RPGMAKER_VERSION y ship-ean pixi en js/libs/.
+	coreFile := ""
+	for _, cand := range []string{"js/rpg_core.js", "js/rmmz_core.js"} {
+		if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cand))); err == nil {
+			coreFile = cand
+			if m := rpgmakerVerRe.FindSubmatch(b); m != nil {
+				info.RpgMakerVersion = string(m[1])
+			}
+			break
 		}
 	}
+	_ = coreFile
 	if b, err := os.ReadFile(filepath.Join(root, "js", "libs", "pixi.js")); err == nil {
 		for _, re := range pixiVerRes {
 			if m := re.FindSubmatch(b); m != nil {
@@ -70,6 +78,8 @@ func Detect(root string) *Info {
 		}
 	}
 	matches, _ := filepath.Glob(filepath.Join(root, "js", "rpg_*.js"))
+	mzMatches, _ := filepath.Glob(filepath.Join(root, "js", "rmmz_*.js"))
+	matches = append(matches, mzMatches...)
 	for _, p := range matches {
 		info.CoreFiles = append(info.CoreFiles, "js/"+filepath.Base(p))
 	}
@@ -92,7 +102,7 @@ func (i *Info) Summary() string {
 	if i.Updated {
 		tag = " · core actualizado (pixi >= 5)"
 	}
-	return fmt.Sprintf("MV %s · pixi %s%s", core, pixi, tag)
+	return fmt.Sprintf("MV/MZ %s · pixi %s%s", core, pixi, tag)
 }
 
 // HasCoreFiles reports whether the directory looks like it contains an MV

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/reaver961025/mvforge/internal/fixture"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/refrewrite"
 )
 
@@ -31,7 +32,7 @@ func prepare(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := refrewrite.Rewrite(m.Root)
+	st, err := refrewrite.Rewrite(m.Root, engine.Get(engine.MV))
 	if err != nil {
 		t.Fatalf("Rewrite: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestDataJSONLiterals(t *testing.T) {
 ];`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := refrewrite.Rewrite(mk(t, root))
+	st, err := refrewrite.Rewrite(mk(t, root), engine.Get(engine.MV))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestNoRewriteForUnrelatedPNG(t *testing.T) {
 	// "Boat.png" does NOT exist as avif (we never created img/characters Boat)
 	p := filepath.Join(root, "js", "plugins", "Community_Basic.js")
 	os.WriteFile(p, []byte(`var x = "Boat.png"; var y = "IconSet.png";`), 0o644)
-	_, err := refrewrite.Rewrite(root)
+	_, err := refrewrite.Rewrite(root, engine.Get(engine.MV))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,11 +126,11 @@ func TestNoRewriteForUnrelatedPNG(t *testing.T) {
 
 func TestIdempotent(t *testing.T) {
 	root := prepare(t)
-	_, err := refrewrite.Rewrite(root)
+	_, err := refrewrite.Rewrite(root, engine.Get(engine.MV))
 	if err != nil {
 		t.Fatal(err)
 	}
-	st2, err := refrewrite.Rewrite(root)
+	st2, err := refrewrite.Rewrite(root, engine.Get(engine.MV))
 	if err != nil {
 		t.Fatal(err)
 	}

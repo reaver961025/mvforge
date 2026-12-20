@@ -37,7 +37,7 @@ func TestDoctorAndLocTools(t *testing.T) {
 		Runtime string            `json:"runtime"`
 	}
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "mvforge_doctor",
+		Name:      "mvforge_doctor",
 		Arguments: map[string]any{"project": m.Root},
 	})
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/config"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
@@ -108,7 +108,7 @@ func addCryptTool(s *mcp.Server, name, desc string, mode rpgmvcrypt.Mode) {
 			if in.Project == "" {
 				return nil, cryptOut{}, fmt.Errorf("falta 'project'")
 			}
-			proj, err := mvproject.Detect(in.Project)
+			proj, err := engine.Detect(in.Project)
 			if err != nil {
 				return nil, cryptOut{}, err
 			}
@@ -180,13 +180,13 @@ func addCommonTools(s *mcp.Server) {
 		if in.Path == "" {
 			return nil, analyzeOut{}, fmt.Errorf("falta 'path'")
 		}
-		proj, err := mvproject.Detect(in.Path)
+		proj, err := engine.Detect(in.Path)
 		if err != nil {
 			return nil, analyzeOut{}, err
 		}
 		out := analyzeOut{
 			Title: proj.Title, Root: proj.Root, Width: proj.Width, Height: proj.Height,
-			Plugins: proj.PluginNames(),
+			Plugins: engine.PluginNames(proj.Root),
 		}
 		var imgBytes int64
 		for _, f := range proj.Images() {
@@ -227,7 +227,7 @@ func addCommonTools(s *mcp.Server) {
 		if out == "" {
 			out = "dist-cli"
 		}
-		proj, err := mvproject.Detect(in.Project)
+		proj, err := engine.Detect(in.Project)
 		if err != nil {
 			return nil, buildOut{}, err
 		}

@@ -1,4 +1,4 @@
-// Command mvforge builds enhanced RPG Maker MV game releases: AVIF image
+// Command mvforge builds enhanced RPG Maker MV/MZ game releases: AVIF image
 // conversion with per-folder quality, reference rewriting, unused-asset
 // pruning, taurin runtime bundling, webview diagnostics, error logging and
 // portable/installer packaging.
@@ -12,11 +12,11 @@ import (
 	"github.com/reaver961025/mvforge/internal/version"
 	"github.com/reaver961025/mvforge/pkg/audioconv"
 	"github.com/reaver961025/mvforge/pkg/config"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 )
 
-const usage = `mvforge ` + version.Version + ` — releases mejorados de juegos RPG Maker MV
+const usage = `mvforge ` + version.Version + ` — releases mejorados de juegos RPG Maker MV y MZ
 
 Uso:
   mvforge build    -project DIR [-config FILE] [-platform linux|windows]
@@ -32,12 +32,12 @@ Uso:
                    informe del paso de audio (dry-run): purga de duplicados
                    de formato muerto + plan de transcodificación; el build aplica
   mvforge decrypt  -project DIR [-key HEX] [-remove] [-update-system=false]
-                   descifra los assets RPG Maker MV: rpgmvp/rpgmvo/rpgmvm →
-                   png/ogg/m4a con la clave de data/System.json; deja los
+                   descifra los assets RPG Maker (rpgmvp/rpgmvo/rpgmvm →
+                   png/ogg/m4a) con la clave de data/System.json; deja los
                    assets en claro y baja hasEncryptedImages/hasEncryptedAudio
   mvforge encrypt  -project DIR [-key HEX] [-remove] [-update-system=false]
                    cifra los assets planos (png/ogg/m4a) al formato RPG Maker
-                   MV: rpgmvp/rpgmvo/rpgmvm
+                   (rpgmvp/rpgmvo/rpgmvm)
   mvforge loc      extract -project DIR [-out FILE]
                    vuelca todo el texto traducible (diálogos, nombres, términos del
                    sistema) a un CSV con IDs estables; re-ejecutar conserva traducciones
@@ -54,8 +54,14 @@ Uso:
   mvforge tui                       interfaz de terminal interactiva
   mvforge version
 
+Motores soportados (v0.15): RPG Maker MV y RPG Maker MZ (detección
+automática por el core del proyecto: js/rpg_core.js vs js/rmmz_core.js).
+MZ añade effects/ (Effekseer), fonts/ y movies/ a la auditoría; su audio
+es siempre .ogg (sin fallback .m4a) y en web Safari lo decodifica un
+vorbisdecoder WASM — por eso en MZ se recomienda vorbis, no opus.
+
 Flags globales (antes del subcomando no hace falta; van después):
-  -project   ruta raíz del proyecto RPG Maker MV (contiene index.html, js/, data/, img/)
+  -project   ruta raíz del proyecto RPG Maker (contiene index.html, js/, data/)
   -config    ruta a mvforge.toml (opcional; defaults incorporados)
   -platform  linux (default) | windows
   -formats   lista separada por comas: portable,web,sfx,deb,appimage,all
@@ -66,7 +72,8 @@ Flags globales (antes del subcomando no hace falta; van después):
   -level     compresión 7z 0..9 (default: la de la config, 9)
   -audio-format  formato final del audio: keep|opus|vorbis|mp3|aac (default: keep)
                  opus/vorbis viajan dentro de .ogg (el motor los pide igual);
-                 mp3/aac reescriben AudioManager.audioFileExt a su extensión
+                 mp3/aac reescriben AudioManager.audioFileExt a su extensión;
+                 en MZ se recomienda vorbis (opus no carga en Safari)
   -audio-bitrate bitrate objetivo kbit/s del audio (0 = default del formato:
                  opus 64, vorbis 80, mp3 96, aac 96)
 `
@@ -131,7 +138,7 @@ type common struct {
 func parseCommon(args []string, withFormats, withVariants bool) common {
 	fs := flag.NewFlagSet(cmd(), flag.ExitOnError)
 	c := common{platform: "linux", formats: "portable", out: "dist-cli", level: -1, effort: -1, cache: ""}
-	fs.StringVar(&c.project, "project", "", "ruta del proyecto MV")
+	fs.StringVar(&c.project, "project", "", "ruta del proyecto RPG Maker (MV o MZ)")
 	fs.StringVar(&c.cfgPath, "config", "", "ruta a mvforge.toml")
 	fs.StringVar(&c.platform, "platform", c.platform, "linux|windows")
 	fs.StringVar(&c.runtime, "runtime", "", "wry|cef (wry = WebView del sistema; cef = Chromium embebido, default: config)")
@@ -159,15 +166,15 @@ func cmd() string {
 	return "mvforge"
 }
 
-func loadProject(c common) *mvproject.Project {
+func loadProject(c common) *engine.Project {
 	if c.project == "" {
-		fatal("falta -project (carpeta raíz del juego RPG Maker MV)")
+		fatal("falta -project (carpeta raíz del juego RPG Maker MV/MZ)")
 	}
-	p, err := mvproject.Detect(c.project)
+	p, err := engine.Detect(c.project)
 	if err != nil {
 		fatal("%v", err)
 	}
-	printf("proyecto: %s — %q (%dx%d)", p.Root, p.Title, p.Width, p.Height)
+	printf("proyecto: %s — %q [%s] (%dx%d)", p.Root, p.Title, p.EngineName, p.Width, p.Height)
 	return p
 }
 

@@ -13,8 +13,8 @@ import (
 
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/doctor"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/loc"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
 )
 
 // doctorIn is the shared input of mvforge_doctor.
@@ -33,7 +33,7 @@ func addDoctorTool(s *mcp.Server) {
 		if in.Project == "" {
 			return nil, doctor.Report{}, fmt.Errorf("falta 'project'")
 		}
-		proj, err := mvproject.Detect(in.Project)
+		proj, err := engine.Detect(in.Project)
 		if err != nil {
 			return nil, doctor.Report{}, err
 		}
@@ -92,7 +92,7 @@ func addLocTools(s *mcp.Server) {
 		if in.Project == "" {
 			return nil, locExtractOut{}, fmt.Errorf("falta 'project'")
 		}
-		if _, err := mvproject.Detect(in.Project); err != nil {
+		if _, err := engine.Detect(in.Project); err != nil {
 			return nil, locExtractOut{}, err
 		}
 		out := in.Out
@@ -119,7 +119,7 @@ func addLocTools(s *mcp.Server) {
 		if in.Project == "" || in.CSV == "" {
 			return nil, locApplyOut{}, fmt.Errorf("falta 'project' o 'csv'")
 		}
-		if _, err := mvproject.Detect(in.Project); err != nil {
+		if _, err := engine.Detect(in.Project); err != nil {
 			return nil, locApplyOut{}, err
 		}
 		if _, err := os.Stat(in.CSV); err != nil {

@@ -16,8 +16,8 @@ import (
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/config"
 	"github.com/reaver961025/mvforge/pkg/corecheck"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/loc"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
@@ -84,13 +84,13 @@ func (s *Server) Handler() http.Handler {
 			httpError(w, http.StatusBadRequest, "falta 'path'")
 			return
 		}
-		proj, err := mvproject.Detect(in.Path)
+		proj, err := engine.Detect(in.Path)
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		type checkOut struct {
-			Project *mvproject.Project `json:"project"`
+			Project *engine.Project    `json:"project"`
 			Images  int                `json:"images"`
 			ImageMB float64            `json:"image_mb"`
 			Audio   int                `json:"audio"`
@@ -246,7 +246,7 @@ func (s *Server) handleLoc(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "falta 'project' o 'csv'")
 		return
 	}
-	if _, err := mvproject.Detect(in.Project); err != nil {
+	if _, err := engine.Detect(in.Project); err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}

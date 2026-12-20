@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/refrewrite"
 )
 
@@ -44,7 +45,7 @@ AudioManager.createBuffer = function() { return null; };
 `)
 	writeAt(t, filepath.Join(root, "js", "main.js"), `window.onload = function() {};`)
 
-	st, err := refrewrite.RewriteAudio(root, ".mp3")
+	st, err := refrewrite.RewriteAudio(root, engine.Get(engine.MV), ".mp3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ keep("Other.ogg");
 `)
 	writeAt(t, filepath.Join(root, "data", "Map001.json"), `{"bgm":{"name":"Theme1.ogg"}}`)
 
-	st, err := refrewrite.RewriteAudio(root, ".mp3")
+	st, err := refrewrite.RewriteAudio(root, engine.Get(engine.MV), ".mp3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,11 +103,11 @@ func TestRewriteAudioIdempotent(t *testing.T) {
 	writeAt(t, filepath.Join(root, "audio", "se", "Cursor.mp3"), "converted")
 	writeAt(t, filepath.Join(root, "js", "plugins", "P.js"), `play("Cursor.ogg");`)
 
-	if _, err := refrewrite.RewriteAudio(root, ".mp3"); err != nil {
+	if _, err := refrewrite.RewriteAudio(root, engine.Get(engine.MV), ".mp3"); err != nil {
 		t.Fatal(err)
 	}
 	first := readAt(t, filepath.Join(root, "js", "plugins", "P.js"))
-	st, err := refrewrite.RewriteAudio(root, ".mp3")
+	st, err := refrewrite.RewriteAudio(root, engine.Get(engine.MV), ".mp3")
 	if err != nil {
 		t.Fatal(err)
 	}

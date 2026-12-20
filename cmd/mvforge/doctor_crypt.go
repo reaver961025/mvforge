@@ -12,7 +12,7 @@ import (
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/corecheck"
 	"github.com/reaver961025/mvforge/pkg/doctor"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
 )
 
@@ -134,7 +134,7 @@ func cmdCrypt(mode rpgmvcrypt.Mode, args []string) {
 	if *project == "" {
 		fatal("falta -project (carpeta raíz del juego RPG Maker MV)")
 	}
-	proj, err := mvproject.Detect(*project)
+	proj, err := engine.Detect(*project)
 	if err != nil {
 		fatal("%v", err)
 	}

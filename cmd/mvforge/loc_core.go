@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/reaver961025/mvforge/pkg/corecheck"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/loc"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
 	"github.com/reaver961025/mvforge/pkg/patches"
 )
 
@@ -111,7 +111,7 @@ func cmdLoc(args []string) {
 	if project == "" {
 		fatal("loc %s: falta -project", sub)
 	}
-	if _, err := mvproject.Detect(project); err != nil {
+	if _, err := engine.Detect(project); err != nil {
 		fatal("loc %s: %v", sub, err)
 	}
 

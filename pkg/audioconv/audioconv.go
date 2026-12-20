@@ -136,6 +136,24 @@ func AutoKeepExts(includeWeb bool) []string {
 	return []string{".ogg"}
 }
 
+// AutoKeepExtsFor es AutoKeepExts parametrizado por motor: engineExts son
+// las extensiones que el motor del proyecto puede pedir (MV: .ogg y .m4a
+// en builds web; MZ: solo .ogg — Safari se apaña con el decodificador
+// WASM vorbis). includeWeb añade las extensiones marcadas para web del
+// propio Spec.
+func AutoKeepExtsFor(includeWeb bool, engineExts []string) []string {
+	if len(engineExts) == 0 {
+		return AutoKeepExts(includeWeb)
+	}
+	if !includeWeb {
+		// escritorio: solo la primera (la extensión por defecto del motor)
+		return []string{engineExts[0]}
+	}
+	out := append([]string{}, engineExts...)
+	sort.Strings(out)
+	return out
+}
+
 // Result describes one file conversion (or skipped candidate).
 type Result struct {
 	Src       string `json:"src"`

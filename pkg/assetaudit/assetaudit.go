@@ -33,6 +33,12 @@
 // kept WHOLE, except the engine-standard img/ folders, whose file names
 // live in data/*.json and whose composed names stay covered by the
 // dynamic-prefix rule.
+//
+// v0.15 — engines: la auditoría ya no asume RPG Maker MV. El Spec del
+// motor declara qué carpetas escanear (img/ y audio/ en MV; MZ añade
+// effects/, fonts/ y movies/), qué subcarpetas de img/ son estándar del
+// motor y qué extensiones de audio pedirá el destino. Sin Spec (tests
+// legacy) el comportamiento es el histórico de MV.
 package assetaudit
 
 import (
@@ -43,6 +49,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/reaver961025/mvforge/pkg/engine"
 )
 
 // Report is the audit outcome.
@@ -74,6 +82,9 @@ type Report struct {
 
 // Options configures the audit.
 type Options struct {
+	// Engine es el Spec del motor del proyecto (MV, MZ, …). nil = reglas
+	// históricas de RPG Maker MV (tests legacy).
+	Engine *engine.Spec
 	// KeepSystemImg keeps every file under img/system (engine hardcodes
 	// Window/IconSet/Loading/GameOver/Balloon/...). Default true.
 	KeepSystemImg bool
@@ -88,6 +99,39 @@ type Options struct {
 	AudioKeepExts []string
 }
 
+// assetDirs resuelve las carpetas a escanear: las que declara el Spec o
+// el par histórico img+audio.
+func (o Options) assetDirs() []string {
+	if o.Engine != nil && len(o.Engine.AssetDirs) > 0 {
+		return o.Engine.AssetDirs
+	}
+	return []string{"img", "audio"}
+}
+
+// engineImgFolders devuelve el conjunto de carpetas estándar del motor
+// (cuyos nombres viven en data/*.json): las que declara el Spec, o el
+// set histórico de MV.
+func (o Options) engineImgFolders() map[string]bool {
+	if o.Engine != nil && len(o.Engine.SystemFolderKeep) > 0 {
+		m := make(map[string]bool, len(engineImgFolders))
+		for k, v := range engineImgFolders {
+			m[k] = v
+		}
+		// carpetas estándar = carpetas img/ del motor menos las que SIEMPRE
+		// se conservan (img/system): derivadas de las load* del managers.
+		for _, f := range o.Engine.AssetDirs {
+			if f == o.Engine.ImageDir {
+				// img estándar de RPG Maker (compartido MV/MZ)
+				for k := range engineImgFolders {
+					m[k] = true
+				}
+			}
+		}
+		return m
+	}
+	return engineImgFolders
+}
+
 // Audit scans root and returns the unused-file report. It never deletes.
 func Audit(root string, o Options) (*Report, error) {
 	corpus, nBytes, err := buildCorpus(root)
@@ -96,7 +140,7 @@ func Audit(root string, o Options) (*Report, error) {
 	}
 	rep := &Report{CorpusBytes: nBytes}
 
-	assets := collectAssets(root)
+	assets := collectAssets(root, o.assetDirs())
 	rep.Scanned = len(assets)
 
 	// Build the name -> files index.
@@ -137,7 +181,7 @@ func Audit(root string, o Options) (*Report, error) {
 	// composed names never do, so the whole folder is kept. Engine-standard
 	// folders are excluded (their names live in data/*.json; keeping them
 	// whole would resurrect the default RTP).
-	if folders := dynamicFolders(corpus); len(folders) > 0 {
+	if folders := dynamicFolders(corpus, o.assetDirs()); len(folders) > 0 {
 		rep.DynamicFolders = folders
 		for _, a := range assets {
 			base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
@@ -152,6 +196,10 @@ func Audit(root string, o Options) (*Report, error) {
 	}
 
 	lowerCorpus := strings.ToLower(corpus)
+	audioDirPrefix := "audio/"
+	if o.Engine != nil && o.Engine.AudioDir != "" {
+		audioDirPrefix = o.Engine.AudioDir + "/"
+	}
 	for _, a := range assets {
 		base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
 		rel := relTo(root, a)
@@ -160,7 +208,7 @@ func Audit(root string, o Options) (*Report, error) {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(a))
-		if len(o.AudioKeepExts) > 0 && strings.HasPrefix(rel, "audio/") && !extIn(o.AudioKeepExts, ext) {
+		if len(o.AudioKeepExts) > 0 && strings.HasPrefix(rel, audioDirPrefix) && !extIn(o.AudioKeepExts, ext) {
 			if used[base] && !strings.Contains(lowerCorpus, strings.ToLower(base+ext)) {
 				// referenciado por nombre, pero el motor pedirá otra extensión:
 				// en el release destino jamás sonará → candidato (reportado aparte)
@@ -206,7 +254,7 @@ func (o Options) keepByRule(rel string) bool {
 
 // Prune deletes the report candidates under root. It returns the number of
 // files removed and any error.
-func Prune(root string, rep *Report) (int, error) {
+func Prune(root string, rep *Report, dirs ...string) (int, error) {
 	n := 0
 	for _, rel := range rep.Candidates {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -218,9 +266,14 @@ func Prune(root string, rep *Report) (int, error) {
 		}
 		n++
 	}
-	// Remove now-empty directories (bottom-up, best effort).
-	removeEmptyDirs(filepath.Join(root, "img"))
-	removeEmptyDirs(filepath.Join(root, "audio"))
+	// Remove now-empty directories (bottom-up, best effort). Sin dirs
+	// explícitos se limpian img/ y audio/ (comportamiento histórico).
+	if len(dirs) == 0 {
+		dirs = []string{"img", "audio"}
+	}
+	for _, d := range dirs {
+		removeEmptyDirs(filepath.Join(root, d))
+	}
 	return n, nil
 }
 
@@ -265,10 +318,10 @@ func buildCorpus(root string) (string, int64, error) {
 	return sb.String(), int64(sb.Len()), nil
 }
 
-// collectAssets lists img/ and audio/ files (any extension).
-func collectAssets(root string) []string {
+// collectAssets lists the asset files under the given dirs (any extension).
+func collectAssets(root string, dirs []string) []string {
 	var out []string
-	for _, dir := range []string{"img", "audio"} {
+	for _, dir := range dirs {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() && filepath.Ext(p) != "" {
 				out = append(out, p)
@@ -450,33 +503,55 @@ var engineImgFolders = map[string]bool{
 	"img/titles2": true, "img/system": true,
 }
 
-// dynFolderLoaderRe matches loader calls with a folder literal followed by a
-// NON-literal filename argument:
+// dynFolderLoaderPattern matches loader calls with a folder literal followed
+// by a NON-literal filename argument:
 //
 //	ImageManager.loadBitmap("img/ui/Portraits/", mood + '_' + outfit, 0, 0)
 //
 // The character class after the comma excludes quotes and spaces, so a call
 // with a literal filename ("img/pictures/X") does not trigger folder
-// keeping: base-name matching already covers those files.
-var dynFolderLoaderRe = regexp.MustCompile(
-	`\.load(?:Bitmap|Picture|Face|Character|SvActor|SvEnemy|Enemy|Parallax|Battleback1|Battleback2|Tileset|Title1|Title2|Animation)` +
-		`\s*\(\s*(?:"((?:img|audio)/[A-Za-z0-9_ %!$./\-]+)"|'((?:img|audio)/[A-Za-z0-9_ %!$./\-]+)')\s*,\s*[^'"\s)]`)
+// keeping: base-name matching already covers those files. La alternación de
+// carpetas de assets (img|audio|effects|fonts|movies) se inyecta por motor
+// en el marcador %ASSETDIRS% al compilar en runtime (RE2 no tiene
+// backreferences, así que las comillas se capturan por grupo en vez de
+// repetirlas con \1).
+const dynFolderLoaderPattern = `\.load(?:Bitmap|Picture|Face|Character|SvActor|SvEnemy|Enemy|Parallax|Battleback1|Battleback2|Tileset|Title1|Title2|Animation)` +
+	`\s*\(\s*("|')((?:%ASSETDIRS%)[A-Za-z0-9_ %!$./\-]+)\1\s*,\s*[^'"\s)]`
 
-// dynFolderConcatRe matches a folder literal (img/… or audio/…) concatenated
-// with a runtime expression:
+// dynFolderConcatPattern matches a folder literal (an asset dir prefix)
+// concatenated with a runtime expression:
 //
 //	path.join(base, 'img/ui/Portraits/' + fileName + '.png')
 //
 // It runs over a backslash-normalized copy of the corpus, so Windows-style
 // literals written as 'img\\ui\\Portraits\\' in the plugin source are
 // detected as well.
-var dynFolderConcatRe = regexp.MustCompile(
-	`(?:"((?:img|audio)/[A-Za-z0-9_ %!$./\-]+/)"|'((?:img|audio)/[A-Za-z0-9_ %!$./\-]+/)')\s*\+`)
+const dynFolderConcatPattern = `("|')((?:%ASSETDIRS%)[A-Za-z0-9_ %!$./\-]+/)\1\s*\+`
 
 // dynamicFolders extracts the custom folders the game loads with
 // runtime-composed names: unique, sorted, no trailing slash, collapsed
-// separators, engine-standard folders removed.
-func dynamicFolders(corpus string) []string {
+// separators, engine-standard folders removed. dirs son las carpetas de
+// assets del motor (para el prefijo de la regex).
+func dynamicFolders(corpus string, dirs []string) []string {
+	alts := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		alts = append(alts, regexp.QuoteMeta(strings.TrimSuffix(d, "/")))
+	}
+	if len(alts) == 0 {
+		alts = []string{"img", "audio"}
+	}
+	// RE2 no soporta backreferences: reemplazamos \1 (misma comilla) por una
+	// clase de comilla — la cita de cierre puede ser cualquiera de las dos,
+	// un mismatch se descarta porque la clase de caracteres del folder no
+	// admite comillas.
+	expand := func(pat string) string {
+		pat = strings.ReplaceAll(pat, "%ASSETDIRS%", strings.Join(alts, "|"))
+		pat = strings.ReplaceAll(pat, `\1`, `[\"']`)
+		return pat
+	}
+	loadRe := regexp.MustCompile(expand(dynFolderLoaderPattern))
+	concatRe := regexp.MustCompile(expand(dynFolderConcatPattern))
+
 	scan := strings.ReplaceAll(corpus, "\\", "/")
 	seen := map[string]bool{}
 	add := func(raw string) {
@@ -484,24 +559,24 @@ func dynamicFolders(corpus string) []string {
 		for strings.Contains(f, "//") {
 			f = strings.ReplaceAll(f, "//", "/")
 		}
-		if f == "" || f == "img" || f == "audio" || engineImgFolders[f] {
+		if f == "" {
+			return
+		}
+		for _, d := range dirs {
+			if f == strings.TrimSuffix(d, "/") || f == "img" || f == "audio" {
+				return // la raíz de assets entera no se marca como dinámica
+			}
+		}
+		if engineImgFolders[f] {
 			return
 		}
 		seen[f] = true
 	}
-	for _, m := range dynFolderLoaderRe.FindAllStringSubmatch(scan, -1) {
-		if m[1] != "" {
-			add(m[1])
-		} else {
-			add(m[2])
-		}
+	for _, m := range loadRe.FindAllStringSubmatch(scan, -1) {
+		add(m[2])
 	}
-	for _, m := range dynFolderConcatRe.FindAllStringSubmatch(scan, -1) {
-		if m[1] != "" {
-			add(m[1])
-		} else {
-			add(m[2])
-		}
+	for _, m := range concatRe.FindAllStringSubmatch(scan, -1) {
+		add(m[2])
 	}
 	out := make([]string, 0, len(seen))
 	for f := range seen {

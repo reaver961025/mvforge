@@ -1,11 +1,35 @@
 # mvforge
 
-**Builds de releases mejorados para juegos RPG Maker MV** — una sola herramienta
-que convierte los gráficos a AVIF y el audio a un formato final configurable
-(Opus/Vorbis/MP3/AAC con bitrate a elección), reescribe todas las
-referencias, poda los recursos sin usar, cambia el runtime de NW.js a **taurin**
-(Rust/Tauri), diagnostica el proyecto antes de construir y empaqueta todo (incluido
-un **zip web HTML5** para hosts estáticos/itch.io) con la máxima compresión.
+**Builds de releases mejorados para juegos RPG Maker MV y MZ** — una sola
+herramienta que convierte los gráficos a AVIF y el audio a un formato final
+configurable (Opus/Vorbis/MP3/AAC con bitrate a elección), reescribe todas
+las referencias, poda los recursos sin usar, cambia el runtime de NW.js a
+**taurin** (Rust/Tauri), diagnostica el proyecto antes de construir y
+empaqueta todo (incluido un **zip web HTML5** para hosts estáticos/itch.io)
+con la máxima compresión.
+
+## Novedades v0.15.0: soporte RPG Maker MZ + arquitectura multi-motor
+
+El conocimiento de cada motor vive ahora en `pkg/engine` como un **Spec**
+declarativo (detección por core, patrón del loader de imágenes, formatos de
+audio, carpetas de assets); el pipeline, la reescritura de referencias, la
+auditoría y el doctor lo consumen sin saber cuál es el motor. **RPG Maker
+MZ** es el segundo motor registrado:
+
+- **Detección automática** por el archivo de core (`js/rpg_core.js` = MV,
+  `js/rmmz_core.js` = MZ; ambos comparten layout, el orden de prueba
+  resuelve la ambigüedad). Metadatos MZ desde `data/System.json`
+  (`gameTitle`, `advanced.screenWidth/Height`).
+- **Loader MZ parcheado**: `folder + Utils.encodeURI(name) + ".png"` (MV
+  usa `encodeURIComponent`) — mismo tratamiento AVIF y de literales.
+- **Assets exclusivos MZ auditados**: `effects/*.efkefc` (Effekseer),
+  `fonts/`, `movies/` entran a la poda con las mismas reglas de
+  referencias.
+- **Audio MZ**: `audioFileExt` devuelve siempre `.ogg` (sin fallback
+  `.m4a`); en web Safari decodifica `libs/vorbisdecoder.js` (WASM, solo
+  vorbis) — **usa vorbis, no opus, en MZ**.
+- **Cifrado idéntico** al de MV (cabecera RPGMV + XOR) → `decrypt/encrypt`
+  funciona igual en proyectos MZ.
 
 ## Instalación (desde un release de GitHub)
 
@@ -439,11 +463,11 @@ y su condición) comparten traducción automáticamente en la siguiente extracci
 
 | Paso | Detalle |
 | --- | --- |
-| **Detección** | Reconoce proyectos MV (raíz o `www/`), título, resolución, plugins. |
+| **Detección** | Reconoce proyectos MV y MZ (raíz o `www/`, discriminados por el core), título, resolución, plugins y motor. |
 | **AVIF** | Convierte PNG/JPG de `img/` a AVIF con **calidad configurable por subcarpeta** (default: 100 en todo, `pictures` 75). Usa el `avifenc` vendorizado (aom). |
 | **Audio** | Purga los duplicados en formatos que el motor **nunca pide** en el destino (`.ogg` en escritorio; `+.m4a` solo en builds web, por Safari) y transcodifica todo el audio al **formato final** (`-audio-format opus\|vorbis\|mp3\|aac`, bitrate con `-audio-bitrate`; `keep` mantiene el WAV→OGG Opus 96k de siempre). Codificador: **ffmpeg vendorizado para ambas plataformas** (`third_party/audioconv/ffmpeg` en Linux y `ffmpeg.exe` en Windows, builds estáticos de BtbN 8.1 versionados en trozos `.partNN` ≤90 MB + `SHA256SUMS` — se reensamblan en streaming al caché del usuario en el primer uso, verificado por SHA-256; regenerables con `scripts/vendor_audioconv.sh`) o `ffmpeg` del sistema como respaldo; sin codificador el paso se omite con aviso. mp3/aac parchean `AudioManager.audioFileExt` a su extensión. |
 | **Referencias** | Parchea el motor (`ImageManager.loadBitmap/reserveBitmap/requestBitmap` → `.avif`), reescribe literales `"X.png"`→`"X.avif"` y `"X.wav"`→`"X.ogg"` (solo nombres ya convertidos) en `data/*.json`, `js/**` e `index.html`, y el runtime taurin además resuelve `.png`→`.avif` con *fallback* en tiempo de ejecución. |
-| **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) **y audio referenciado en formatos que el motor no puede cargar** (`.m4a`/`.mp3`/`.wav` cuando el destino pide `.ogg`) y los elimina **del release** con avisos de lo que queda en silencio — el proyecto original nunca se toca. |
+| **Poda** | Detecta imágenes/audio no referenciados (incluido RTP por defecto) **y audio referenciado en formatos que el motor no puede cargar** (`.m4a`/`.mp3`/`.wav` cuando el destino pide `.ogg`) y los elimina **del release** con avisos de lo que queda en silencio — el proyecto original nunca se toca. En MZ también audita `effects/` (Effekseer), `fonts/` y `movies/`. |
 | **Error log** | Inyecta `MVForgeErrorLogger.js` (+ bootstrap en `index.html`): captura `window.onerror`, promesas rechazadas, `SceneManager.catchException`, `Graphics.printError` y fallos de Bitmap **con stacktrace completo**, y escribe `error.log` junto al ejecutable vía el comando `mvforge_error_log` del runtime taurin. |
 | **WebView** | Diagnóstico del sistema: WebKitGTK 4.1 (Linux) / WebView2 (Windows), versión, obsolescencia (mín. 2.40) y soporte **AVIF nativo** con instrucciones de instalación/compilación si falta. |
 | **Runtime** | Empaqueta el binario **taurin** vendorizado (Linux: glibc ≤ 2.34 → Ubuntu 22.04+; Windows: WebView2). En Linux incluye `lib/libdav1d.so.7` y **transcodifica AVIF→PNG al vuelo** si el WebKitGTK del usuario no soporta AVIF (Ubuntu 22.04). |

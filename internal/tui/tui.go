@@ -15,7 +15,7 @@ import (
 
 	"github.com/reaver961025/mvforge/internal/version"
 	"github.com/reaver961025/mvforge/pkg/config"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/pipeline"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 )
@@ -40,7 +40,7 @@ func formatChoicesFor(platform int) []string {
 type model struct {
 	step    step
 	pathIn  textinput.Model
-	proj    *mvproject.Project
+	proj    *engine.Project
 	projErr string
 
 	platform int // 0 linux, 1 windows
@@ -106,7 +106,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyEnter:
 			switch m.step {
 			case stepProject:
-				p, err := mvproject.Detect(m.pathIn.Value())
+				p, err := engine.Detect(m.pathIn.Value())
 				if err != nil {
 					m.projErr = err.Error()
 					return m, nil

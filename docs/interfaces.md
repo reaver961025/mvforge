@@ -133,3 +133,29 @@ Un agente puede además encadenar `mvforge_decrypt_assets` → `mvforge_build`
 para un juego cifrado, o `mvforge_loc_extract` → traducción →
 `mvforge_loc_apply` → `mvforge_build -variants es`, todo sin salir del
 protocolo.
+
+## Arquitectura multi-motor (v0.15)
+
+mvforge ya no está casado con RPG Maker MV. El conocimiento por motor vive
+en `pkg/engine` como un **Spec** declarativo que el resto de la herramienta
+consume sin importar cuál es:
+
+| Campo del Spec | Qué describe | MV | MZ |
+| --- | --- | --- | --- |
+| `CoreFiles` | señal de detección | `js/rpg_core.js` | `js/rmmz_core.js` |
+| `ImageLoaderPattern` | construcción de URL del ImageManager | `encodeURIComponent(name) + '.png'` | `Utils.encodeURI(name) + ".png"` |
+| `AudioFileExtLiterals` | extensiones que `audioFileExt` devuelve | `.ogg` / `.m4a` | `.ogg` |
+| `AssetDirs` | carpetas auditadas y enlazadas en staging | `img`, `audio` | + `effects`, `fonts`, `movies` |
+| `MetaFn` | origen de título/resolución | `package.json` | `data/System.json` (`advanced.screen*`) |
+| `RecommendedAudioFormats` | transcodificaciones seguras | opus, vorbis, mp3, aac | vorbis, mp3, aac (sin opus: el vorbisdecoder WASM de Safari no lo decodifica) |
+
+- `engine.Detect()` prueba los Spec por prioridad (MZ antes que MV: ambos
+  comparten `index.html + js/ + data/`) y devuelve el `Project` ligado a su
+  motor, con metadatos según el `MetaFn` de cada uno.
+- **Añadir un motor nuevo** = escribir un Spec (un archivo en
+  `pkg/engine/`) y registrarlo en su `init()`. El pipeline, refrewrite,
+  assetaudit, doctor, loc, crypt y las cuatro interfaces lo usan sin
+  cambios.
+- El resto de mvforge (AVIF, transcodificación de audio, caché de
+  conversiones, empaquetado, runtime taurin) es **agnóstico del motor**:
+  convertir imágenes o audio para ahorrar espacio es común a varios juegos.

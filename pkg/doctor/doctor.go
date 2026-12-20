@@ -1,7 +1,8 @@
-// Package doctor analyzes an RPG Maker MV project BEFORE building a release
-// and reports everything that affects the outcome: engine file integrity,
-// webview/runtime availability, asset size breakdown (AVIF/Opus candidates),
-// unused-asset candidates, broken data references and missing plugin files.
+// Package doctor analyzes an RPG Maker MV/MZ project BEFORE building a
+// release and reports everything that affects the outcome: engine file
+// integrity, webview/runtime availability, asset size breakdown (AVIF/Opus
+// candidates), unused-asset candidates, broken data references and missing
+// plugin files.
 //
 // It is read-only: nothing in the project is modified. The idea follows the
 // healthcheck approach of the RPG-MV-Ace community project (Debug_HealthCheck
@@ -21,7 +22,7 @@ import (
 
 	"github.com/reaver961025/mvforge/pkg/assetaudit"
 	"github.com/reaver961025/mvforge/pkg/cefvendor"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/taurinrt"
 	"github.com/reaver961025/mvforge/pkg/webviewcheck"
 )
@@ -67,14 +68,14 @@ type ExtStats struct {
 
 // Report is the full diagnostic outcome.
 type Report struct {
-	Project        *mvproject.Project   `json:"project"`
-	Engine         EngineInfo           `json:"engine"`
-	Plugins        []string             `json:"plugins"`
-	MissingPlugins []string             `json:"missing_plugins"`
-	Images         ExtStats             `json:"images"`
-	Audio          ExtStats             `json:"audio"`
-	Audit          *assetaudit.Report   `json:"audit"`
-	BrokenRefs     []string             `json:"broken_refs"`
+	Project        *engine.Project    `json:"project"`
+	Engine         EngineInfo         `json:"engine"`
+	Plugins        []string           `json:"plugins"`
+	MissingPlugins []string           `json:"missing_plugins"`
+	Images         ExtStats           `json:"images"`
+	Audio          ExtStats           `json:"audio"`
+	Audit          *assetaudit.Report `json:"audit"`
+	BrokenRefs     []string           `json:"broken_refs"`
 	// WindowsPaths (v0.14.4): JS files that build asset/save paths with
 	// Windows separators. The always-on winpaths patch normalizes them at
 	// runtime for the target platform; the list documents which plugins
@@ -98,19 +99,21 @@ func (r *Report) Verdict() string {
 
 // Run performs every diagnostic over the project. It never modifies it.
 func Run(root string, o Options) (*Report, error) {
-	proj, err := mvproject.Detect(root)
+	proj, err := engine.Detect(root)
 	if err != nil {
 		return nil, err
 	}
 	rep := &Report{Project: proj}
+	spec := proj.Spec()
 
-	rep.Engine = inspectEngine(proj.Root)
-	rep.Plugins = proj.PluginNames()
+	rep.Engine = inspectEngine(proj.Root, spec)
+	rep.Plugins = engine.PluginNames(proj.Root)
 	rep.MissingPlugins = missingPluginFiles(proj.Root, rep.Plugins)
-	rep.Images = extStats(filepath.Join(proj.Root, "img"))
-	rep.Audio = extStats(filepath.Join(proj.Root, "audio"))
+	rep.Images = extStats(filepath.Join(proj.Root, spec.ImageDir))
+	rep.Audio = extStats(filepath.Join(proj.Root, spec.AudioDir))
 
 	rep.Audit, err = assetaudit.Audit(proj.Root, assetaudit.Options{
+		Engine:        spec,
 		KeepSystemImg: o.KeepSystemImg,
 		KeepGlobs:     o.KeepGlobs,
 		AudioKeepExts: o.AudioKeepExts,
@@ -158,9 +161,20 @@ var engineFiles = []string{
 	"js/plugins.js", "js/main.js",
 }
 
-func inspectEngine(root string) EngineInfo {
+// engineFilesMZ son los del core de MZ (v0.15).
+var engineFilesMZ = []string{
+	"js/rmmz_core.js", "js/rmmz_managers.js", "js/rmmz_objects.js",
+	"js/rmmz_scenes.js", "js/rmmz_sprites.js", "js/rmmz_windows.js",
+	"js/plugins.js", "js/main.js",
+}
+
+func inspectEngine(root string, spec *engine.Spec) EngineInfo {
 	info := EngineInfo{Kind: "desconocido", Present: map[string]int64{}}
-	for _, rel := range engineFiles {
+	files := engineFiles
+	if spec != nil && spec.ID == engine.MZ {
+		files = engineFilesMZ
+	}
+	for _, rel := range files {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			info.Missing = append(info.Missing, rel)
@@ -180,7 +194,7 @@ func inspectEngine(root string) EngineInfo {
 
 // detectKind identifies the CoreScript distribution from distinctive strings.
 // The Ace community CoreScript sets Utils.RPGMAKER_ENGINE = "Pixi v7" and
-// ships a repo URL banner; the official one keeps RPGMAKER_NAME = 'MV'.
+// ships a repo URL banner; the official ones keep RPGMAKER_NAME = 'MV'/'MZ'.
 func detectKind(src []byte) string {
 	s := string(src)
 	if strings.Contains(s, "RPG-MV-Ace") ||
@@ -189,6 +203,9 @@ func detectKind(src []byte) string {
 	}
 	if strings.Contains(s, "RPGMAKER_NAME") && (strings.Contains(s, "'MV'") || strings.Contains(s, `"MV"`)) {
 		return "MV original"
+	}
+	if strings.Contains(s, "RPGMAKER_NAME") && (strings.Contains(s, "'MZ'") || strings.Contains(s, `"MZ"`)) {
+		return "MZ original"
 	}
 	return "desconocido"
 }
@@ -372,7 +389,7 @@ func brokenRefs(root string) []string {
 	}
 
 	// generic walk of every data/*.json (System, Actors, Items, Troops…)
-	for _, f := range mvproject.Files(filepath.Join(root, "data")) {
+	for _, f := range engine.Files(filepath.Join(root, "data")) {
 		if !strings.EqualFold(filepath.Ext(f), ".json") {
 			continue
 		}
@@ -388,7 +405,7 @@ func brokenRefs(root string) []string {
 	}
 
 	// event commands in Map*.json (targeted codes)
-	for _, f := range mvproject.Files(filepath.Join(root, "data")) {
+	for _, f := range engine.Files(filepath.Join(root, "data")) {
 		base := filepath.Base(f)
 		if !strings.HasPrefix(base, "Map") || !strings.HasSuffix(base, ".json") {
 			continue

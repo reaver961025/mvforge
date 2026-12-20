@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/reaver961025/mvforge/internal/fixture"
+	"github.com/reaver961025/mvforge/pkg/engine"
 	"github.com/reaver961025/mvforge/pkg/errlog"
-	"github.com/reaver961025/mvforge/pkg/mvproject"
 )
 
 func TestInjectAddsPluginAndManifest(t *testing.T) {
@@ -51,7 +51,7 @@ func TestInjectAddsPluginAndManifest(t *testing.T) {
 	}
 
 	// el proyecto sigue siendo detectable y el plugin aparece en la lista
-	proj, err := mvproject.Detect(m.Root)
+	proj, err := engine.Detect(m.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

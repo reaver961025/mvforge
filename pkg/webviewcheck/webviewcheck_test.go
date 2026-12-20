@@ -53,7 +53,7 @@ func buildFakeELF(t *testing.T, needed []string, strtabIsVaddr bool) string {
 
 	// PH[1]: PT_DYNAMIC
 	ph1 := buf[ehSize+phSize:]
-	le32(ph1[0:4], 2) // PT_DYNAMIC
+	le32(ph1[0:4], 2)                   // PT_DYNAMIC
 	le64(ph1[8:16], uint64(dynamicOff)) // p_offset
 	vaddr := strtabOff
 	if strtabIsVaddr {

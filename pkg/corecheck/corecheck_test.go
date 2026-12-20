@@ -52,7 +52,7 @@ func TestDetectStockAndUpdated(t *testing.T) {
 	if info.RpgMakerVersion != "1.6.2" || info.PixiVersion != "4.5.6" || info.Updated {
 		t.Errorf("stock = %+v", info)
 	}
-	if !strings.Contains(info.Summary(), "MV 1.6.2 · pixi 4.5.6") {
+	if !strings.Contains(info.Summary(), "MV/MZ 1.6.2 · pixi 4.5.6") {
 		t.Errorf("summary = %s", info.Summary())
 	}
 
