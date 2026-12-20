@@ -98,13 +98,22 @@
   window.addEventListener("beforeunload", flushOverlay);
 
   // ---- fs -----------------------------------------------------------------
+  // v0.14.4: normaliza separadores de Windows en las rutas de ENTRADA. El
+  // FS virtual y el protocolo rpgmv:// usan '/' en TODAS las plataformas
+  // destino, así que los literales con '\' de los plugins escritos solo
+  // para NW.js/Windows (p. ej. 'img\\ui\\Portraits\\') no encontraban nada
+  // (Claire's Quest reseteaba el atuendo del menú a Default por esto). Los
+  // DATOS escritos (contenido de guardado) nunca se tocan: solo las rutas.
+  const normSep = (p) => String(p).replace(/\\+/g, "/");
   const fs = {
     __isNodeCompat: true,
     existsSync: (path) => {
+      path = normSep(path);
       if (ioOverlay[path] !== undefined) { return true; }
       return xhrRead(path).ok;
     },
     readFileSync: (path, _enc) => {
+      path = normSep(path);
       if (ioOverlay[path] !== undefined) { return ioOverlay[path]; }
       const r = xhrRead(path);
       if (!r.ok) {
@@ -115,17 +124,20 @@
       return r.text;
     },
     writeFileSync: (path, data) => {
+      path = normSep(path);
       const text = typeof data === "string" ? data : String(data);
       ioOverlay[path] = text;
       flushQueue.push({ path, data: text, append: false });
     },
     appendFileSync: (path, data) => {
+      path = normSep(path);
       const prev = ioOverlay[path] !== undefined ? ioOverlay[path] : (xhrRead(path).text || "");
       const text = prev + (typeof data === "string" ? data : String(data));
       ioOverlay[path] = text;
       flushQueue.push({ path, data: text, append: false });
     },
     statSync: (path) => {
+      path = normSep(path);
       const r = xhrRead(path);
       if (!r.ok && ioOverlay[path] === undefined) {
         const err = new Error(`ENOENT: no such file or directory, stat '${path}'`);
@@ -136,8 +148,9 @@
     },
     mkdirSync: () => {},
     readdirSync: (path) => [],
-    unlinkSync: (path) => { delete ioOverlay[path]; },
+    unlinkSync: (path) => { path = normSep(path); delete ioOverlay[path]; },
     renameSync: (from, to) => {
+      from = normSep(from); to = normSep(to);
       if (ioOverlay[from] !== undefined) {
         ioOverlay[to] = ioOverlay[from];
         delete ioOverlay[from];
@@ -145,6 +158,7 @@
       }
     },
     copyFileSync: (from, to) => {
+      from = normSep(from); to = normSep(to);
       const text = ioOverlay[from] !== undefined ? ioOverlay[from] : xhrRead(from).text;
       if (text !== undefined) { fs.writeFileSync(to, text); }
     },
@@ -152,7 +166,7 @@
 
   // ---- path ---------------------------------------------------------------
   const path = {
-    join: (...parts) => parts.filter(Boolean).join("/").replace(/\/+/g, "/"),
+    join: (...parts) => parts.filter(Boolean).map(normSep).join("/").replace(/\/+/g, "/"),
     dirname: (p) => String(p).replace(/\\/g, "/").replace(/\/[^/]*$/, ""),
     basename: (p) => String(p).replace(/\\/g, "/").split("/").pop(),
     extname: (p) => { const b = path.basename(p); const i = b.lastIndexOf("."); return i > 0 ? b.slice(i) : ""; },

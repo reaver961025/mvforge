@@ -164,3 +164,121 @@ func TestShortNameMustNotSwallowLongerReference(t *testing.T) {
 		}
 	}
 }
+
+// v0.14.4: un plugin pasa un literal de carpeta al cargador y compone el
+// nombre del archivo en runtime (patrón de YEP_CoreEngine.js en el menú de
+// Claire's Quest). La carpeta custom se conserva entera y queda declarada
+// en el informe.
+func TestDynamicFolderKeptWhole(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	portraits := filepath.Join(m.Root, "img", "ui", "Portraits")
+	if err := os.MkdirAll(portraits, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"Defiance_Default", "Neutral_Maid", "Seduction_Nun"}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(portraits, n+".png"), []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := `var bitmap = ImageManager.loadBitmap("img/ui/Portraits/", mood + '_' + outfit, 0, 0);`
+	if err := os.WriteFile(filepath.Join(m.Root, "js", "plugins", "MenuPortraits.js"), []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := assetaudit.Audit(m.Root, assetaudit.Options{KeepSystemImg: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		kept := true
+		for _, c := range rep.Candidates {
+			if strings.HasSuffix(c, "img/ui/Portraits/"+n+".png") {
+				kept = false
+			}
+		}
+		if !kept {
+			t.Errorf("%s.png podado pese a vivir en una carpeta de carga dinámica", n)
+		}
+	}
+	if rep.DynamicKept != len(names) {
+		t.Errorf("DynamicKept = %d, quería %d", rep.DynamicKept, len(names))
+	}
+	found := false
+	for _, f := range rep.DynamicFolders {
+		if f == "img/ui/Portraits" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("DynamicFolders = %v, sin img/ui/Portraits", rep.DynamicFolders)
+	}
+}
+
+// Las carpetas estándar del motor NO se conservan enteras: sus nombres viven
+// en data/*.json y conservarlas resucitaría el RTP por defecto. El prefijo
+// dinámico de nombres ('pfx_' + i) sigue cubriendo los nombres compuestos.
+func TestEngineStandardFoldersNotKeptWhole(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	code := `ImageManager.loadPicture('img/pictures/', 'pfx_' + i, 0, true);`
+	if err := os.WriteFile(filepath.Join(m.Root, "js", "plugins", "P.js"), []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.Root, "img", "pictures", "Lone.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := assetaudit.Audit(m.Root, assetaudit.Options{KeepSystemImg: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.DynamicFolders {
+		if f == "img/pictures" {
+			t.Errorf("img/pictures detectada como carpeta dinámica; DynamicFolders = %v", rep.DynamicFolders)
+		}
+	}
+	lone := false
+	for _, c := range rep.Candidates {
+		if strings.HasSuffix(c, "img/pictures/Lone.png") {
+			lone = true
+		}
+	}
+	if !lone {
+		t.Errorf("Lone.png conservada: la carpeta estándar se mantuvo entera; candidates=%v", rep.Candidates)
+	}
+}
+
+// Un literal de carpeta con barras invertidas de Windows (como el que usaba
+// YEP_CoreEngine.js en checkFileExistence) también declara la carpeta como
+// de carga dinámica.
+func TestWindowsStyleFolderConcatDetected(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	dir := filepath.Join(m.Root, "img", "ui", "SL")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Slot1.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// en el archivo real los bytes son img\\ui\\SL\\ (escapes de JS)
+	code := `var filePath = path.join(base, 'img\\ui\\SL\\' + slot + '.png');`
+	if err := os.WriteFile(filepath.Join(m.Root, "js", "plugins", "SaveLoad.js"), []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := assetaudit.Audit(m.Root, assetaudit.Options{KeepSystemImg: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range rep.DynamicFolders {
+		if f == "img/ui/SL" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("DynamicFolders = %v, sin img/ui/SL (patrón Windows no detectado)", rep.DynamicFolders)
+	}
+	for _, c := range rep.Candidates {
+		if strings.HasSuffix(c, "img/ui/SL/Slot1.png") {
+			t.Error("Slot1.png podado pese a la carpeta dinámica estilo Windows")
+		}
+	}
+}

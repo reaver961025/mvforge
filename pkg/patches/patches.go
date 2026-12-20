@@ -7,8 +7,10 @@
 //
 // The registry currently ships: errlog (runtime error logger, default-on via
 // its legacy [error_log] switch), resolution (NW.js stretch-mode parity,
-// always-on) and preload (aggressive background preloading driven by a
-// build-time manifest).
+// always-on), winpaths (Windows-separator normalization for the fs/path
+// modules, always-on), nwshim (NW.js/Node shim for cef, always-on) and
+// preload (aggressive background preloading driven by a build-time
+// manifest).
 package patches
 
 // Patch is one optional engine patch in the registry.
@@ -25,9 +27,9 @@ type Patch struct {
 	// config (only errlog today); the rest are opt-in via [patches].
 	DefaultOn bool
 	// AlwaysOn marks patches applied to every build regardless of config
-	// (only resolution today): they fix behavior broken by design in
-	// mvforge's runtimes, not optional extras. There is no way to disable
-	// them from [patches]; the injected plugin file makes the change
+	// (resolution, winpaths and nwshim today): they fix behavior broken by
+	// design in mvforge's runtimes, not optional extras. There is no way to
+	// disable them from [patches]; the injected file makes the change
 	// explicit and easily inspectable.
 	AlwaysOn bool
 	// Apply injects the patch into the project rooted at root. It must be
@@ -35,10 +37,15 @@ type Patch struct {
 	Apply func(root string) (bool, error)
 }
 
-// Registry lists every known patch, in application order.
+// Registry lists every known patch, in application order. winpaths runs
+// BEFORE nwshim: injectHeadScript inserts right after <head>, so the LAST
+// applied patch ends up FIRST in the HTML — this order puts the winpaths
+// script after the nwshim script in the file, where the shim's require
+// already exists on cef.
 var Registry = []*Patch{
 	errlogPatch(),
 	resolutionPatch(),
+	winpathsPatch(),
 	nwshimPatch(),
 	preloadPatch(),
 }
