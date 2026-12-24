@@ -61,6 +61,17 @@ el mismo pipeline. Guía completa con flujos y resultado esperado:
 [docs/interfaces.md](docs/interfaces.md) · artefactos del build:
 [docs/artefactos.md](docs/artefactos.md) · wiki completa: [wiki/](wiki/).
 
+Novedades v0.16.0: **cero imágenes rotas en juegos cifrados y traducidos** —
+(1) la poda entiende las composiciones con secuencias de control RPG Maker
+(`ero_syu_\V[181]` → conserva `ero_syu_0/1/2.png`), (2) nuevo paso *casefix*:
+alias de mayúsculas para los nombres que el runtime compone y Windows
+resolvía por NTFS pero Linux (ext4) no (`"actor_"+id` contra `Actor_1.png`,
+el comando traducido `Load` contra `load.png` — 42 aliases en el juego de
+prueba), (3) descifrado automático en staging de proyectos con extensiones
+`.png_`/`.ogg_`/`.m4a_` (Translator++) además de rpgmvp/rpgmvo/rpgmvm, con
+paso-through de falsos cifrados, (4) flag `-work` para el staging y limpieza
+segura del directorio compartido.
+
 Novedades v0.11.1: **16 bugfixes** (launchers rotos con cef, variantes que se
 sobrescribían, install.sh roto, MCP sin variants, fuga de staging en /tmp).
 

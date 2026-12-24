@@ -19,6 +19,7 @@ import (
         "time"
 
         "github.com/reaver961025/mvforge/pkg/assetaudit"
+        "github.com/reaver961025/mvforge/pkg/casefix"
         "github.com/reaver961025/mvforge/pkg/audioconv"
         "github.com/reaver961025/mvforge/pkg/avifconv"
         "github.com/reaver961025/mvforge/pkg/cefvendor"
@@ -32,6 +33,7 @@ import (
         "github.com/reaver961025/mvforge/pkg/patches"
         "github.com/reaver961025/mvforge/pkg/refrewrite"
         "github.com/reaver961025/mvforge/pkg/relfilter"
+        "github.com/reaver961025/mvforge/pkg/rpgmvcrypt"
         "github.com/reaver961025/mvforge/pkg/taurinrt"
         "github.com/reaver961025/mvforge/pkg/webviewcheck"
 )
@@ -76,6 +78,8 @@ type Result struct {
         Audio         *AudioSummary            `json:"audio"`
         Rewrite       *refrewrite.Stats        `json:"rewrite"`
         Prune         *assetaudit.Report       `json:"prune"`
+        CaseFix       *casefix.Report          `json:"casefix,omitempty"`
+        Decrypt       int                      `json:"decrypt,omitempty"`
         ErrLog        bool                     `json:"errlog"`
         Patches       []string                 `json:"patches"`
         Core          *corecheck.UpgradeReport `json:"core,omitempty"`
@@ -229,6 +233,36 @@ func Run(ctx context.Context, o Options) (*Result, error) {
                 }
                 res.Core = rep
                 o.emit("core", "core: "+rep.Text, 0.105)
+        }
+
+        // 3d) auto-decrypt: proyectos con imágenes/audio cifrados (cabecera
+        // RPGMV: extensiones .rpgmvp/.rpgmvo/.rpgmvm y variantes .png_/.ogg_
+        // /.m4a_ de Translator++). El staging es una copia: se descifra ahí,
+        // el proyecto original no se toca. Sin esto la conversión AVIF se
+        // salta los archivos cifrados (no son .png) y el release conserva
+        // archivos que ningún paso puede procesar.
+        if rpgmvcrypt.HasEncrypted(staging) {
+                o.emit("decrypt", "proyecto cifrado detectado: descifrando en staging…", 0.1)
+                k, err := rpgmvcrypt.LoadKey(staging)
+                if err != nil {
+                        return nil, fmt.Errorf("decrypt: %w (¿proyecto sin clave en System.json? usa mvforge decrypt manual)", err)
+                }
+                st, err := rpgmvcrypt.Run(ctx, rpgmvcrypt.Options{
+                        Root: staging, Mode: rpgmvcrypt.DecryptMode, Key: k,
+                        RemoveSource: true, UpdateSystem: true,
+                })
+                if err != nil {
+                        return nil, fmt.Errorf("decrypt: %w", err)
+                }
+                res.Decrypt = st.Scanned - st.Skipped - st.Failed
+                o.emit("decrypt", fmt.Sprintf("decrypt: %d archivos descifrados (%d fallidos)", st.Converted, st.Failed), 0.1)
+                for i, f := range st.Failures {
+                        if i == 5 {
+                                o.emitWarn(fmt.Sprintf("decrypt: … y %d fallos más", len(st.Failures)-i))
+                                break
+                        }
+                        o.emitWarn("decrypt: " + f)
+                }
         }
 
         // 3.5) caché de conversiones persistente: fuera del árbol del juego
@@ -442,6 +476,30 @@ func Run(ctx context.Context, o Options) (*Result, error) {
                                         break
                                 }
                                 o.emitWarn("prune: audio referenciado en formato que el motor no carga en el destino (quedará en silencio): " + d)
+                        }
+                }
+        }
+
+        // 6b) casefix: alias de mayúsculas/minúsculas. Tras la poda, el
+        // disco tiene solo lo que sobrevive; los nombres que el juego pide
+        // con otro caso (juegos autorados en Windows + plugins que componen
+        // nombres en runtime) reciben un hardlink con el caso pedido. Sin
+        // esto el menú abre sin retratos en Linux ("fallo al cargar imagen:
+        // img/menus/faces/faces3/actor_1.avif").
+        {
+                cfRep, err := casefix.Fix(staging)
+                if err != nil {
+                        return nil, fmt.Errorf("casefix: %w", err)
+                }
+                res.CaseFix = cfRep
+                if len(cfRep.Aliases) > 0 {
+                        o.emit("casefix", "casefix: "+cfRep.Summary(), 0.63)
+                        for i, a := range cfRep.Aliases {
+                                if i == 6 {
+                                        o.emit("casefix", fmt.Sprintf("casefix: … y %d alias más", len(cfRep.Aliases)-i), 0.63)
+                                        break
+                                }
+                                o.emit("casefix", "casefix: "+a, 0.63)
                         }
                 }
         }
@@ -707,7 +765,15 @@ func CleanupStaging(res *Result) {
                 return
         }
         if res.StagingDir != "" {
-                os.RemoveAll(filepath.Dir(res.StagingDir))
+                // v0.16: -work compartido — solo se retira el staging del
+                // build (<work>/game y <work>/release); el directorio base
+                // puede contener más cosas del usuario. Con el tmp del
+                // sistema (default) el padre era el propio MkdirTemp y
+                // removeAll(dir(game)) equivale a removeAll(dir).
+                os.RemoveAll(res.StagingDir)
+                if p := filepath.Join(filepath.Dir(res.StagingDir), "release"); p != res.StagingDir {
+                        os.RemoveAll(p)
+                }
         }
 }
 

@@ -282,3 +282,59 @@ func TestWindowsStyleFolderConcatDetected(t *testing.T) {
 		}
 	}
 }
+
+// v0.16: composiciones con secuencias de control RPG Maker. Un evento pasa
+// "画像-ero_syu_\V[181].png" a un plugin (CBR_EroStatus) que resuelve la
+// variable y llama a loadPicture("ero_syu_3"). El nombre final jamás aparece
+// en el corpus: el prefijo literal antes del splice debe conservar las
+// imágenes ero_syu_*.png.
+func TestControlSequencePrefixKept(t *testing.T) {
+	m := fixture.New(t.TempDir())
+	// CommonEvents.json crudo: como en el juego real, la barra va escapada
+	// en el JSON ("\\V[181]" en el archivo).
+	ev := `{"":[
+ {"code":0,"parameters":[{"name":"EV001","pages":[]}]},
+ {"code":655,"indent":0,"parameters":["画像-ero_syu_\\V[181].png"]},
+ {"code":655,"indent":0,"parameters":["画像-sikyu_\\V[61].png"]}
+]}`
+	if err := os.WriteFile(filepath.Join(m.Root, "data", "CommonEvents.json"), []byte(ev), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"ero_syu_0.png", "ero_syu_1.png", "sikyu_0.png"} {
+		if err := os.WriteFile(filepath.Join(m.Root, "img", "pictures", n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := assetaudit.Audit(m.Root, assetaudit.Options{KeepSystemImg: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// el prefijo detectado
+	pf := map[string]bool{}
+	for _, p := range rep.ControlPrefixes {
+		pf[p] = true
+	}
+	if !pf["ero_syu_"] || !pf["sikyu_"] {
+		t.Errorf("ControlPrefixes = %v, faltan ero_syu_/sikyu_", rep.ControlPrefixes)
+	}
+	for _, c := range rep.Candidates {
+		if strings.Contains(c, "ero_syu_") || strings.Contains(c, "sikyu_") {
+			t.Errorf("imagen con secuencia \\V podada: %s", c)
+		}
+	}
+}
+
+// v0.16: la cabeza del splice menor a 3 caracteres se descarta (un prefijo
+// de 1-2 chars conservaría de más).
+func TestControlSequenceShortHeadDropped(t *testing.T) {
+	corpus := `"img/CG_\\V[3].png" y también "\\V[9].png"`
+	got := assetaudit.ControlPrefixesOf(corpus)
+	for _, p := range got {
+		if len(p) < 3 {
+			t.Errorf("prefijo corto %q no descartado: %v", p, got)
+		}
+	}
+	if len(got) != 1 || got[0] != "CG_" {
+		t.Errorf("ControlPrefixes = %v, quiero [CG_]", got)
+	}
+}

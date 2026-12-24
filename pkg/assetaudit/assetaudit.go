@@ -33,6 +33,16 @@
 // kept WHOLE, except the engine-standard img/ folders, whose file names
 // live in data/*.json and whose composed names stay covered by the
 // dynamic-prefix rule.
+//
+// v0.16 — RPG Maker control sequences: event text like "画像-ero_syu_\V[181]"
+// composes an asset name at runtime by splicing a game variable
+// ($gameVariables.value(181)); CBR_EroStatus resolves it with
+// val.replace(/\\V\[(\d+)\]/g, …) and feeds loadPicture. The literal
+// "ero_syu_" never appears as a JS concatenation head, so those files were
+// pruned and the game died on "Failed to load: ero_syu_0". Any literal that
+// immediately precedes \V[n]/\N[n] inside a quoted string is now treated
+// as a dynamic prefix (everything after the last \V/\N splice too: a name
+// can end in ".png" or a suffix after the variable).
 package assetaudit
 
 import (
@@ -70,6 +80,11 @@ type Report struct {
 	// in Candidates).
 	DynamicFolders []string `json:"dynamic_folders,omitempty"`
 	DynamicKept    int      `json:"dynamic_kept,omitempty"`
+	// ControlPrefixes (v0.16): literal heads extracted from RPG Maker
+	// control sequences ("ero_syu_\V[181].png" → "ero_syu_"). Assets whose
+	// base name starts with one of them are treated as referenced: the full
+	// name is composed at runtime and never appears in the corpus.
+	ControlPrefixes []string `json:"control_prefixes,omitempty"`
 }
 
 // Options configures the audit.
@@ -118,6 +133,12 @@ func Audit(root string, o Options) (*Report, error) {
 	// half of the corpus for '"literal" + var' patterns feeding the
 	// ImageManager/Bitmap loaders and keep every asset sharing a prefix.
 	prefixes := dynamicPrefixes(corpus)
+	// v0.16: control sequences (\V[n]/\N[n]) spliced inside a literal also
+	// compose asset names at runtime; their heads/tails join the prefix set.
+	controlPrefixes := controlPrefixes(corpus)
+	prefixes = append(prefixes, controlPrefixes...)
+	rep.ControlPrefixes = controlPrefixes
+	prefixes = dedupSorted(prefixes)
 	for _, a := range assets {
 		base := strings.TrimSuffix(filepath.Base(a), filepath.Ext(a))
 		if used[base] {
@@ -404,6 +425,14 @@ func (r *Report) Summary() string {
 		s += fmt.Sprintf(" — %d conservados por carpetas de carga dinámica (%s)",
 			r.DynamicKept, strings.Join(list, ", "))
 	}
+	if len(r.ControlPrefixes) > 0 {
+		list := r.ControlPrefixes
+		if len(list) > 4 {
+			list = append(append([]string{}, list[:4]...), "…")
+		}
+		s += fmt.Sprintf(" — secuencias \\V/\\N: %d prefijos dinámicos (%s)",
+			len(r.ControlPrefixes), strings.Join(list, ", "))
+	}
 	return s
 }
 
@@ -434,6 +463,75 @@ func dynamicPrefixes(corpus string) []string {
 		out = append(out, p)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// ctrlSeqRe matches the tail of a quoted literal followed by an RPG Maker
+// control sequence splice. In the raw JSON/js text the backslash is doubled
+// ("ero_syu_\\V[181].png"), so the pattern matches a literal run of 1-40
+// asset-name characters ending right before \\V[n] or \\N[n]. The head is
+// what the runtime prepends to the variable value. Trailing separator
+// punctuation ("画像-ero_syu_…" has a '-' command separator before the name)
+// is stripped: it belongs to the plugin command syntax, not to the file
+// name the runtime will compose.
+//
+//	"画像-ero_syu_\\V[181].png"   → head "ero_syu_", tail ".png"
+//	'sikyu_\\V[61].png'          → head "sikyu_",   tail ".png"
+var ctrlSeqRe = regexp.MustCompile(
+	`([A-Za-z0-9_ %!$.\-]{1,40})\\\\V\[(\d+)\]` +
+		`|([A-Za-z0-9_ %!$.\-]{1,40})\\\\N\[(\d+)\]`)
+
+// ctrlHeadTrim strips plugin-command separators from both ends of a
+// control-sequence head: "画像-ero_syu_" (the '-' keys the 画像 command's
+// argument) yields the asset prefix "ero_syu_". The characters stripped are
+// the separators plugin commands put around their arguments, never legal at
+// either end of an asset base name the runtime composes.
+func ctrlHeadTrim(head string) string {
+	return strings.Trim(head, "-:=|")
+}
+
+// controlPrefixes extracts the literal heads of RPG Maker control-sequence
+// compositions. A head shorter than 3 chars (e.g. the empty head of
+// "\V[5].png") is dropped: it would over-keep every asset whose name starts
+// with those 1-2 characters. The tail after the splice is an extension or
+// suffix and does not participate in prefix matching.
+func controlPrefixes(corpus string) []string {
+	seen := map[string]bool{}
+	for _, m := range ctrlSeqRe.FindAllStringSubmatch(corpus, -1) {
+		head := ctrlHeadTrim(m[1])
+		if head == "" {
+			head = ctrlHeadTrim(m[3])
+		}
+		if len(head) >= 3 {
+			seen[head] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ControlPrefixesOf exposes the control-sequence prefix extraction for
+// callers that want to inspect what the audit will keep (tests, doctor).
+func ControlPrefixesOf(corpus string) []string {
+	return controlPrefixes(corpus)
+}
+
+// dedupSorted merges two sorted prefix lists into one sorted, unique list.
+func dedupSorted(in []string) []string {
+	if len(in) < 2 {
+		return in
+	}
+	sort.Strings(in)
+	out := in[:1]
+	for _, s := range in[1:] {
+		if s != out[len(out)-1] {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 

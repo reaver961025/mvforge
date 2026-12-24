@@ -218,3 +218,17 @@ func TestLoadKeyAndRunDecryptEncrypt(t *testing.T) {
 		t.Fatal("el contenido restaurado difiere del original")
 	}
 }
+
+// v0.16: falso cifrado — un .ogg_ cuyo cuerpo ya es OGG plano (autor que
+// renombró sin cifrar). ConvertBytes debe devolverlo tal cual, no XOR-earlo.
+func TestFakeEncryptedPassthrough(t *testing.T) {
+	ogg := []byte("OggS" + "\x00\x02\x00\x00fake-ogg-body-32-bytes-ok!!")
+	k := Key{}
+	out, err := ConvertBytes(ogg, ".ogg_", DecryptMode, k)
+	if err != nil {
+		t.Fatalf("falso cifrado debería pasar tal cual: %v", err)
+	}
+	if string(out) != string(ogg) {
+		t.Fatalf("el cuerpo cambió: %q", out[:8])
+	}
+}

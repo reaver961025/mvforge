@@ -122,6 +122,7 @@ func main() {
 
 type common struct {
 	project, cfgPath, platform, formats, out, variants, runtime string
+	work                                                         string
 	level, effort                                               int
 	preset, cache                                               string
 	audioFormat                                                 string
@@ -142,6 +143,7 @@ func parseCommon(args []string, withFormats, withVariants bool) common {
 		fs.StringVar(&c.variants, "variants", "", "idiomas separados por comas (es,en)")
 	}
 	fs.StringVar(&c.out, "out", c.out, "directorio de salida")
+	fs.StringVar(&c.work, "work", "", "directorio de trabajo del staging (default: tmp del sistema)")
 	fs.IntVar(&c.level, "level", c.level, "nivel de compresión 7z (0..9)")
 	fs.IntVar(&c.effort, "effort", c.effort, "effort AVIF 0..10 (0 lento/mejor, 10 rápido; default: preset)")
 	fs.StringVar(&c.preset, "preset", "", "preset de compresión AVIF: balanced|fast|max (default: balanced)")

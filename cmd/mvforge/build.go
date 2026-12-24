@@ -49,6 +49,7 @@ func cmdBuild(args []string) {
                         Platform:    c.platform,
                         Formats:     strings.Split(c.formats, ","),
                         OutputDir:   c.out,
+                        WorkDir:     c.work,
                         Parallelism: 0,
                         LocFile:     locFile,
                         Variant:     variant,

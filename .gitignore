@@ -28,3 +28,4 @@ third_party/cef/packages/*.tar.bz2
 third_party/cef/linux64/
 third_party/cef/windows64/
 third_party/cef/*.partial
+/mvforge

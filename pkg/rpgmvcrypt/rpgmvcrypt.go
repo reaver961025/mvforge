@@ -136,11 +136,17 @@ const (
 )
 
 // plainExt mapea la extensión encriptada a la plana (y al revés vía
-// encryptedExt).
+// encryptedExt). Las variantes con guion bajo (".png_", ".ogg_", ".m4a_")
+// son la convención de herramientas de cifrado alternativas (p. ej. los
+// juegos traducidos con Translator++ re-cifrados): misma cabecera RPGMV,
+// extensión distinta.
 var plainExt = map[string]string{
 	".rpgmvp": ".png",
 	".rpgmvo": ".ogg",
 	".rpgmvm": ".m4a",
+	".png_":   ".png",
+	".ogg_":   ".ogg",
+	".m4a_":   ".m4a",
 }
 
 // encryptedExt mapea la extensión plana a la encriptada.
@@ -217,11 +223,18 @@ func Encrypt(data []byte, k Key) []byte {
 func ConvertBytes(data []byte, srcExt string, mode Mode, k Key) ([]byte, error) {
 	switch mode {
 	case DecryptMode:
+		plain := plainExt[strings.ToLower(srcExt)]
+		// Falso cifrado: extensión .ogg_/… con cuerpo YA plano (el autor
+		// renombró sin cifrar; visto en audio/voice de juegos traducidos
+		// con Translator++). Descifrar corrompería: XOR sobre datos
+		// válidos. Se acepta tal cual — el motor pedirá la extensión plana.
+		if magicPlain(plain) != nil && magicOK(data, plain) {
+			return data, nil
+		}
 		out, err := Decrypt(data, k)
 		if err != nil {
 			return nil, err
 		}
-		plain := plainExt[strings.ToLower(srcExt)]
 		if magicPlain(plain) != nil && !magicOK(out, plain) {
 			return nil, fmt.Errorf("la clave no corresponde: %s descifra a bytes que no son %s válidos",
 				srcExt, plain)
@@ -289,6 +302,29 @@ func (s Stats) Summary() string {
 // Run recorre img/ y audio/ del proyecto y convierte cada archivo según el
 // modo (in place: mismo nombre base, extensión pareja). Es idempotente: los
 // destinos ya existentes se saltan.
+// HasEncrypted reporta si el proyecto en root contiene archivos con
+// extensiones cifradas (rpgmvp/rpgmvo/rpgmvm o variantes png_/ogg_/m4a_).
+// Es la señal para que el pipeline descifre el staging antes de convertir.
+func HasEncrypted(root string) bool {
+	for _, sub := range []string{"img", "audio"} {
+		found := false
+		_ = filepath.WalkDir(filepath.Join(root, sub), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			if plainExt[strings.ToLower(filepath.Ext(p))] != "" {
+				found = true
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
 func Run(ctx context.Context, o Options) (Stats, error) {
 	var st Stats
 	for _, sub := range []string{"img", "audio"} {
