@@ -142,7 +142,10 @@
       },
       Menu: function () { return { append: function () {}, popup: function () {}, items: [] }; },
       MenuItem: function () { return {}; },
-      App: { quit: function () { window.close(); } },
+      // App.argv: lo lee Utils.isOptionValid (rmmz_core) en cada arranque;
+      // vacío = "sin opciones de línea de comandos", el comportamiento de
+      // un juego lanzado con doble clic.
+      App: { quit: function () { window.close(); }, argv: [] },
       Clipboard: { get: function () { return ""; }, set: function () {} },
       Shell: { openExternal: function (u) { console.info("[mvforge-nwshim] openExternal", u); } },
     };
@@ -188,6 +191,16 @@
   window.require.cache = cache;
   window.require.resolve = function (name) { return name; };
   window.global = window;
+
+  // ---- global nw (v2.2) ----------------------------------------------------
+  // Utils.isNwjs() es true aquí (require+process existen), y el core MZ
+  // evalúa nw.App.argv en isOptionValid; plugins como ThroughFailedToLoad
+  // la llaman al arrancar. Sin el global, ReferenceError: nw is not defined
+  // y el juego muere en la primera pantalla. NW.js expone require("nw.gui")
+  // COMO el global nw: replicamos exactamente eso.
+  try {
+    window.nw = window.require("nw.gui");
+  } catch (e) { /* noop */ }
 
   // ---- audio fallback (v2.1) ----------------------------------------------
   // Los proyectos fuente pueden referenciar SE/BGM que no vienen en el

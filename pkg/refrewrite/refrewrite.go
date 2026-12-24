@@ -42,8 +42,13 @@ func Rewrite(root string) (*Stats, error) {
 	}
 	st := &Stats{}
 
-	// 1) engine patches on js/rpg_managers.js (or whichever js file holds the loader)
-	engineFiles := []string{filepath.Join(root, "js", "rpg_managers.js")}
+	// 1) engine patches on the js file that holds the loader: MV names it
+	// rpg_managers.js, MZ rmmz_managers.js (the step-2 scan below patches
+	// plugin copies in every other file).
+	engineFiles := []string{
+		filepath.Join(root, "js", "rpg_managers.js"),
+		filepath.Join(root, "js", "rmmz_managers.js"),
+	}
 	for _, f := range engineFiles {
 		if b, err := os.ReadFile(f); err == nil {
 			nb, patched := patchEngineLoader(string(b))
@@ -100,8 +105,10 @@ func Rewrite(root string) (*Stats, error) {
 
 // loaderRe matches "folder + encodeURIComponent(filename) + '.png'" — the
 // three standard MV entry points (loadBitmap, reserveBitmap, requestBitmap)
-// and plugin copies of that pattern. Both quote styles are covered.
-var loaderRe = regexp.MustCompile(`(encodeURIComponent\((?:filename|name)\)\s*\+\s*)(['"])\.png['"]`)
+// and plugin copies of that pattern. The MZ core (rmmz_managers.js) builds
+// the URL with Utils.encodeURI(filename) + ".png" instead — both shapes are
+// covered. Both quote styles are covered.
+var loaderRe = regexp.MustCompile(`((?:encodeURIComponent|Utils\.encodeURI)\((?:filename|name)\)\s*\+\s*)(['"])\.png['"]`)
 
 // patchEngineLoader switches the '.png' suffix to '.avif' in loader patterns.
 func patchEngineLoader(src string) (string, bool) {
