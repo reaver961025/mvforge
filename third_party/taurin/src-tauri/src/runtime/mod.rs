@@ -1,4 +1,5 @@
 mod app;
+pub(crate) mod aspect_keeper;
 pub(crate) mod rpg_maker_project;
 mod system_diagnostics;
 

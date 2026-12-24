@@ -22,7 +22,10 @@ pub struct RpgMakerAudioCommand {
 
 pub struct KiraAudioEngine {
     www_dir: PathBuf,
-    manager: AudioManager<DefaultBackend>,
+    /// None = sin dispositivo de audio disponible: el juego corre en
+    /// silencio en vez de morir al arrancar (servidores headless, VMS sin
+    /// tarjeta, contenedores). El resto de la superficie funciona igual.
+    manager: Option<AudioManager<DefaultBackend>>,
     bgm: Option<StaticSoundHandle>,
     bgs: Option<StaticSoundHandle>,
     me: Option<StaticSoundHandle>,
@@ -32,8 +35,19 @@ pub struct KiraAudioEngine {
 
 impl KiraAudioEngine {
     pub fn new(www_dir: PathBuf) -> Result<Self, String> {
-        let manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
-            .map_err(|error| error.to_string())?;
+        // mvforge patch: un entorno sin dispositivo de audio no es fatal.
+        // Kira/cpal no puede abrir el backend → motor en modo silencio.
+        let manager = match AudioManager::<DefaultBackend>::new(
+            AudioManagerSettings::default(),
+        ) {
+            Ok(manager) => Some(manager),
+            Err(error) => {
+                eprintln!(
+                    "[taurin:audio] sin dispositivo de audio, el juego correrá en silencio: {error}"
+                );
+                None
+            }
+        };
 
         Ok(Self {
             www_dir,
@@ -101,6 +115,8 @@ impl KiraAudioEngine {
         let sound = self.sound_data(&path, &command, kind.loops())?;
         let handle = self
             .manager
+            .as_mut()
+            .ok_or_else(|| "audio disabled (no device)".to_string())?
             .play(sound)
             .map_err(|error| format!("failed to play {}: {error}", path.display()))?;
 
@@ -116,6 +132,8 @@ impl KiraAudioEngine {
         let sound = self.sound_data(&path, &command, false)?;
         let handle = self
             .manager
+            .as_mut()
+            .ok_or_else(|| "audio disabled (no device)".to_string())?
             .play(sound)
             .map_err(|error| format!("failed to play {}: {error}", path.display()))?;
 

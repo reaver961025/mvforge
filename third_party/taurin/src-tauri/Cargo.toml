@@ -31,6 +31,14 @@ kira = "0.12.0"
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "avif-native"] }
 
+# mvforge patch (v0.15.0): aspect-ratio keeper. The window must stay at the
+# game's ratio while remaining resizable; on Linux that needs the native GDK
+# geometry hint (GDK_HINT_ASPECT), so the gtk/gdk crates (same 0.18 line tauri
+# itself uses) become direct dependencies of this target.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+gdk = "0.18"
+
 # mvforge: patched tauri-build (fixes target-dir resolution with newer cargo
 # build-dir layouts, which broke the x86_64-pc-windows-gnu cross build).
 [patch.crates-io]

@@ -23,12 +23,17 @@ func mustRead(name string) string {
 
 // errlogPatch wraps the existing error-logger injection as a registry entry.
 // Its on/off state follows the legacy [error_log] config switch.
+// v1.2.0 (mvforge 0.15.0): única ruta de escritura error.log junto al
+// ejecutable (fuera de www/) — eliminada la rama NW.js que duplicaba cada
+// entrada en www/error.log — y el hook de Bitmap._onError ya no registra
+// fallos que el fallback .avif del protocolo resuelve (re-check HEAD del
+// gemelo .avif antes de registrar).
 func errlogPatch() *Patch {
 	return &Patch{
 		ID:          "errlog",
 		Name:        "registro de errores en runtime",
-		Description: "Escribe error.log con stack traces junto al ejecutable (plugin + arranque temprano en index.html). Controlado por [error_log] enabled.",
-		Version:     "1.1.0",
+		Description: "Escribe error.log con stack traces junto al ejecutable (plugin + arranque temprano en index.html). Controlado por [error_log] enabled. v1.2: una sola ruta de log (junto al ejecutable) y sin falsos fallos .png resueltos por el fallback .avif.",
+		Version:     "1.2.0",
 		DefaultOn:   true,
 		Apply: func(root string) (bool, error) {
 			return errlog.Inject(root)

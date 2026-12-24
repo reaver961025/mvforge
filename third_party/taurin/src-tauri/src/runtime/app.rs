@@ -7,7 +7,10 @@ use crate::{
     bridge::{commands, node_compat},
     runtime::NODE_COMPAT_INIT_SCRIPT,
     protocol::rpg_maker_assets,
-    runtime::{rpg_maker_project::RpgMakerProject, system_diagnostics},
+    runtime::{
+        aspect_keeper, rpg_maker_project,
+        rpg_maker_project::RpgMakerProject, system_diagnostics,
+    },
 };
 
 const NW_WINDOW_INIT_SCRIPT: &str = r#"
@@ -154,8 +157,22 @@ pub fn run() {
                 WebviewUrl::CustomProtocol(index_url.clone()),
             )
             .title(initial_title.clone())
+            // mvforge v0.15.0: ventana al tamaño NATIVO DEL JUEGO — antes
+            // 800x600 fijo, lo que dejaba juegos MZ 1920x1080 en una
+            // miniatura imposible de agrandar (resizable(false)). Ahora la
+            // ventana es libre: redimensionable, con botón de maximizar,
+            // y el aspect_keeper ancla la proporción a la del juego.
             .inner_size(window_width, window_height)
-            .resizable(false)
+            .resizable(true)
+            .maximizable(true)
+            .minimizable(true)
+            // límites sanos: nunca por debajo de 320x240 (los WM sin
+            // mínimo dejan ventanas perdidas) ni por encima de 8K.
+            .min_inner_size(320.0, 240.0)
+            .max_inner_size(
+                rpg_maker_project::MAX_WINDOW_SIDE,
+                rpg_maker_project::MAX_WINDOW_SIDE,
+            )
             // mvforge patch: Node/NW.js compatibility layer first — it must
             // run before any game script so Utils.isNwjs() sees require+process.
             .initialization_script(NODE_COMPAT_INIT_SCRIPT)
@@ -168,6 +185,14 @@ pub fn run() {
 
             let window = window_builder.build()?;
             println!("[taurin] main window created");
+
+            // ajusta el tamaño inicial a la pantalla y ancla la proporción
+            let (fit_w, fit_h) = aspect_keeper::initial_size(&window, window_width, window_height);
+            if (fit_w - window_width).abs() > 0.5 || (fit_h - window_height).abs() > 0.5 {
+                let _ = window.set_size(tauri::LogicalSize::new(fit_w, fit_h));
+            }
+            aspect_keeper::install(window.clone(), window_width, window_height);
+
             system_diagnostics::log_window_displays(&window);
 
             #[cfg(debug_assertions)]

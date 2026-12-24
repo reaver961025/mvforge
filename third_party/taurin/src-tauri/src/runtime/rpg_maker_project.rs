@@ -10,6 +10,10 @@ use crate::protocol::rpg_maker_assets;
 const FALLBACK_RPG_MAKER_TITLE: &str = "taurin";
 const FALLBACK_WINDOW_WIDTH: f64 = 800.0;
 const FALLBACK_WINDOW_HEIGHT: f64 = 600.0;
+/// Upper bound for a sane game window: a window larger than the display
+/// cannot be resized down on some desktops, so the aspect keeper clamps
+/// here as a last resort.
+pub const MAX_WINDOW_SIDE: f64 = 7680.0;
 
 pub struct RpgMakerProject {
     www_dir: PathBuf,
@@ -24,8 +28,9 @@ impl RpgMakerProject {
     pub fn discover() -> Result<Self, Box<dyn std::error::Error>> {
         let www_dir = rpg_maker_www_dir()?;
         let package = rpg_maker_package(&www_dir);
-        let initial_title = rpg_maker_initial_title(&www_dir, package.as_ref());
-        let (window_width, window_height) = rpg_maker_window_size(package.as_ref());
+        let system = rpg_maker_system(&www_dir);
+        let initial_title = rpg_maker_initial_title(&www_dir, package.as_ref(), system.as_ref());
+        let (window_width, window_height) = rpg_maker_window_size(package.as_ref(), system.as_ref());
         let window_icon = rpg_maker_window_icon(&www_dir, package.as_ref());
         let index_url = rpg_maker_assets::index_url()?;
 
@@ -75,6 +80,18 @@ struct RpgMakerPackageWindow {
     width: Option<f64>,
     height: Option<f64>,
     icon: Option<String>,
+}
+
+/// data/System.json subset (RPG Maker MZ): screenWidth/screenHeight define
+/// the game's internal resolution when the MV-style package.json is absent.
+#[derive(Deserialize)]
+struct RpgMakerSystem {
+    #[serde(default)]
+    game_title: Option<String>,
+    #[serde(default, rename = "screenWidth")]
+    screen_width: Option<f64>,
+    #[serde(default, rename = "screenHeight")]
+    screen_height: Option<f64>,
 }
 
 fn rpg_maker_www_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -135,7 +152,17 @@ fn rpg_maker_package(www_dir: &Path) -> Option<RpgMakerPackage> {
         .and_then(|package| serde_json::from_str(&package).ok())
 }
 
-fn rpg_maker_initial_title(www_dir: &Path, package: Option<&RpgMakerPackage>) -> String {
+fn rpg_maker_system(www_dir: &Path) -> Option<RpgMakerSystem> {
+    fs::read_to_string(www_dir.join("data").join("System.json"))
+        .ok()
+        .and_then(|system| serde_json::from_str(&system).ok())
+}
+
+fn rpg_maker_initial_title(
+    www_dir: &Path,
+    package: Option<&RpgMakerPackage>,
+    system: Option<&RpgMakerSystem>,
+) -> String {
     if let Some(title) = package
         .and_then(|package| package.window.as_ref())
         .and_then(|window| window.title.as_deref())
@@ -145,6 +172,17 @@ fn rpg_maker_initial_title(www_dir: &Path, package: Option<&RpgMakerPackage>) ->
         return title.to_string();
     }
 
+    // MZ: data/System.json gameTitle wins over <title> (the HTML tag often
+    // holds the engine name or a generic label in translated games).
+    if let Some(title) = system
+        .and_then(|system| system.game_title.as_deref())
+        .map(|title| title.replace('\n', " "))
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+    {
+        return title;
+    }
+
     fs::read_to_string(www_dir.join("index.html"))
         .ok()
         .and_then(|html| extract_html_title(&html))
@@ -152,15 +190,30 @@ fn rpg_maker_initial_title(www_dir: &Path, package: Option<&RpgMakerPackage>) ->
         .unwrap_or_else(|| FALLBACK_RPG_MAKER_TITLE.to_string())
 }
 
-fn rpg_maker_window_size(package: Option<&RpgMakerPackage>) -> (f64, f64) {
+fn rpg_maker_window_size(
+    package: Option<&RpgMakerPackage>,
+    system: Option<&RpgMakerSystem>,
+) -> (f64, f64) {
     let window = package.and_then(|package| package.window.as_ref());
     let width = window
         .and_then(|window| window.width)
         .filter(|width| width.is_finite() && *width > 0.0)
+        // MZ: data/System.json screenWidth/screenHeight is the game's native
+        // resolution (the engine stretch mode scales it to the window).
+        .or_else(|| {
+            system
+                .and_then(|system| system.screen_width)
+                .filter(|width| width.is_finite() && *width > 0.0)
+        })
         .unwrap_or(FALLBACK_WINDOW_WIDTH);
     let height = window
         .and_then(|window| window.height)
         .filter(|height| height.is_finite() && *height > 0.0)
+        .or_else(|| {
+            system
+                .and_then(|system| system.screen_height)
+                .filter(|height| height.is_finite() && *height > 0.0)
+        })
         .unwrap_or(FALLBACK_WINDOW_HEIGHT);
 
     (width, height)

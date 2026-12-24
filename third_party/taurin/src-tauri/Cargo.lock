@@ -4111,6 +4111,8 @@ dependencies = [
 name = "taurin"
 version = "0.1.0"
 dependencies = [
+ "gdk",
+ "gtk",
  "image",
  "kira",
  "serde",

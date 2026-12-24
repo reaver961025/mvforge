@@ -13,5 +13,5 @@ for a in "$@"; do
   esac
 done
 exec "$J/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
-  --library-path "$J/usr/lib/x86_64-linux-gnu" \
+  --library-path "$J/lib/x86_64-linux-gnu:$J/usr/lib/x86_64-linux-gnu" \
   "$J/usr/bin/x86_64-linux-gnu-ld.bfd" "${args[@]}"

@@ -315,6 +315,37 @@ Quest publicado con 88 MB de caché AVIF dentro de `www/` y un `README.md`/
   audio/ fonts/ icon/ movies/ effects/ save/` — el release queda exactamente
   con eso (más el runtime taurin y los lanzadores que genera mvforge).
 
+Novedades v0.15.0: **ventana del juego redimensionable con proporción
+anclada + un único error.log**. Dos correcciones centradas en el runtime
+taurin (wry):
+
+- **Ventana redimensionable con el aspect ratio del juego.** La ventana ya
+  no es fija: se puede redimensionar libremente, tiene botón de maximizar
+  y el ratio se mantiene anclado al del juego. En Linux el anclaje es
+  nativo (geometry hint GDK de GTK: el WM aplica la proporción durante el
+  propio arrastre, sin parpadeo); en Windows se corrige al soltar el
+  arrastre (tao no expone `WM_SIZING`). El tamaño inicial ya no es
+  800x600 fijo: se toma la resolución nativa del juego (`package.json`
+  window o `data/System.json` screenWidth/screenHeight — juegos MZ sin
+  package.json abrían en miniatura) y se recorta al área de trabajo del
+  monitor si no cabe (un juego 1920x1080 abre completo y visible en un
+  portátil 1366x768). Al maximizar, la ventana llena la pantalla y el
+  motor dibuja el letterbox (modo stretch); restaurar vuelve al ratio.
+  Límites sanos: mínimo 320x240, máximo 8K.
+- **Un solo error.log, junto al ejecutable.** El plugin
+  MVForgeErrorLogger escribía DOS registros: `error.log` junto al
+  ejecutable (comando `mvforge_error_log`) y `www/error.log` (rama NW.js
+  `fs.appendFileSync` junto a `index.html`). La rama NW.js se elimina:
+  queda una única ruta, la de fuera de `www/`, al nivel del binario taurin.
+- **Sin falsos fallos de imagen `.png` en el log.** Los errores
+  «Bitmap: fallo al cargar imagen: …png» en juegos convertidos a AVIF eran
+  ruido: el protocolo `rpgmv://` resuelve `X.png` leyendo el gemelo `X.avif`
+  cuando el `.png` no existe, pero el 404 intermedio disparaba el hook de
+  `Bitmap._onError` aunque el gráfico acabara cargando (el motor lo recupera
+  con retry o `ThroughFailedToLoad`). Ahora el hook re-verifica con un HEAD
+  al gemelo `.avif` antes de registrar: si existe, reintenta la carga y no
+  contamina el log. Los fallos reales se siguen registrando igual.
+
 Novedades v0.14.2: **taurin Linux recompilado contra glibc ≤ 2.34** — el
 binario anterior exigía `GLIBC_2.38`/`2.39` y no arrancaba en Ubuntu 22.04.
 Rebuild con sysroot jammy en espacio de usuario (`scripts/rebuild_jammy.py`,

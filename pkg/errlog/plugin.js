@@ -40,7 +40,11 @@
     if (stack) { entry.stack = truncate(stack, MAX_STACK); }
     if (extra) { entry.extra = truncate(extra, MAX_MSG); }
 
-    // 1) runtime taurin: append directo a error.log
+    // 1) runtime taurin: append directo a error.log JUNTO AL EJECUTABLE
+    // (fuera de www/). Es la ÚNICA ruta de escritura en disco: en los
+    // runtimes mvforge no hay Node real, y la antigua rama NW.js
+    // (fs.appendFileSync junto a index.html) creaba un SEGUNDO error.log
+    // dentro de www/ que duplicaba cada entrada del de fuera.
     var p = tauriInvoke("mvforge_error_log", {
       level: entry.level,
       message: entry.msg + (entry.stack ? "\n" + entry.stack : ""),
@@ -52,16 +56,7 @@
       });
     }
 
-    // 2) NW.js clásico: fs.appendFileSync junto al juego
-    try {
-      var fs = require("fs");
-      var path = require("path");
-      var base = path.dirname(process.mainModule.filename);
-      fs.appendFileSync(path.join(base, "error.log"),
-        JSON.stringify(entry) + "\n", "utf8");
-    } catch (e) { /* navegador/taurin: ignorar */ }
-
-    // 3) respaldo en localStorage (lo vuelca el propio plugin en el arranque)
+    // 2) respaldo en localStorage (lo vuelca el propio plugin en el arranque)
     try {
       var arr = JSON.parse(localStorage.getItem("mvforge_errors") || "[]");
       arr.push(entry);
@@ -141,6 +136,31 @@
       var origBmpErr = Bitmap.prototype._onError;
       Bitmap.prototype._onError = function () {
         var url = this._url || (this.baseTexture && this.baseTexture.imageUrl) || "(desconocida)";
+        // mvforge: el protocolo rpgmv:// resuelve X.png leyendo X.avif cuando
+        // el .png original no existe (juegos convertidos a AVIF). Eso pasa por
+        // un 404 intermedio que dispara _onError aunque el gráfico acaba
+        // cargando (ThroughFailedToLoad o el retry del motor lo recuperan).
+        // Antes de registrar: reintentar UNA vez contra el gemelo .avif; si
+        // responde 200 no es un error real y el log no se ensucia.
+        var m = /^(.*\/)([^\/]+?)\.(png|jpg|jpeg|bmp|gif|webp)([?#].*)?$/i.exec(String(url));
+        if (m && !this.__mvforgeRetried) {
+          this.__mvforgeRetried = true;
+          try {
+            var xhr = new XMLHttpRequest();
+            xhr.open("HEAD", m[1] + m[2] + ".avif" + (m[4] || ""), false);
+            xhr.send(null);
+            if (xhr.status >= 200 && xhr.status < 300) {
+              // el gemelo .avif existe: el runtime lo sirve; reintentar la
+              // carga original (ahora con conocimiento del fallback) y no
+              // registrar nada.
+              var self = this;
+              setTimeout(function () {
+                try { self.retry(); } catch (e) { /* noop */ }
+              }, 0);
+              return;
+            }
+          } catch (e) { /* XHR no disponible: registrar como antes */ }
+        }
         record("error", "Bitmap: fallo al cargar imagen: " + url, null);
         return origBmpErr.call(this);
       };
