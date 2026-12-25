@@ -113,8 +113,11 @@ mod native {
                 }
                 let window = window.clone();
                 let pending = Arc::clone(&pending);
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(45)).await;
+                // Debounce en un hilo propio (tokio no es dependencia del
+                // crate): el último Resized del arrastre gana y el set_size
+                // se aplica una sola vez, 45 ms después de la última señal.
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(45));
                     if let Ok(mut slot) = pending.lock() {
                         if let Some(target) = slot.take() {
                             let _ = window.set_size(target);

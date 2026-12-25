@@ -38,6 +38,50 @@ Importante:
   **jugador final** del juego, no para instalar mvforge — ver
   [docs/guias-de-uso.md](docs/guias-de-uso.md).
 
+## Nota: estructura de los releases (obligatoria)
+
+> **Todo release de mvforge es un zip autocontenido por plataforma.** No se
+> publican binarios sueltos: la CI compila `dist/`, pero el asset del release
+> es el paquete completo, listo para "descomprimir y usar".
+>
+> Estructura del zip (Linux: `pkg-linux/`, Windows: `pkg-windows/`):
+>
+> ```text
+> pkg-linux/
+> ├── mvforge            # CLI (flags CI: -trimpath -ldflags "-s -w")
+> ├── mvforge-gui        # GUI
+> ├── README.md
+> ├── LICENSE
+> └── third_party/       # COMPLETO, tal cual el repo
+>     ├── 7zz/  appimage/  avifenc/  squashfs/  sfx/
+>     ├── cef/packages/       # CEF precompilado (partes ≤90 MB + SHA256SUMS)
+>     ├── taurin-bin/{linux,windows}/   # runtimes wry (taurin) + cef
+>     └── audioconv/          # opusenc + partes ffmpeg (.partNN + SHA256SUMS)
+> ```
+>
+> Reglas:
+>
+> 1. **Nombre**: `mvforge-v<versión>-linux-amd64.zip` /
+>    `mvforge-v<versión>-windows-amd64.zip` (tag `v<versión>`).
+> 2. **Binarios compilados desde el commit exacto del tag**, con
+>    `internal/version` estampado al número del release.
+> 3. **`third_party/` completo del tag** — incluidas las partes de ffmpeg del
+>    host (`.partNN`, sin las del otro SO) y los paquetes CEF: el zip debe
+>    funcionar sin red ni compilaciones (audio OGG/M4A/MP3 incluido; ffmpeg se
+>    re-ensambla al caché del usuario en el primer uso).
+> 4. **Runtime taurin con `aspect_keeper`**: desde v0.16.3 el binario
+>    vendorizado de `third_party/taurin-bin/` es el build con ventana
+>    redimensionable y proporción anclada (v0.15.0). Ese es el runtime
+>    oficial de aquí en adelante — un release nunca debe vendorizar un
+>    taurin anterior (ventana fija). Verificación rápida:
+>    `strings taurin | grep 'taurin:aspect'`.
+> 5. **Notas del release**: instrucciones de uso (unzip + chmod + doctor) y
+>    tabla **SHA-256** de cada asset (como v0.12.3).
+>
+> Ensamblado reproducible: `scripts/make_release_zip.sh <versión>` desde un
+> checkout del tag. Tamaño esperado: ~430 MB por plataforma (CEF optimizado
+> ~311 MB + ffmpeg ~137 MB en partes + herramientas).
+
 ## Inicio rápido
 
 ```sh
