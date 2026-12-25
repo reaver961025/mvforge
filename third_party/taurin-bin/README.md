@@ -7,7 +7,7 @@ Ejecutables precompilados que mvforge instala en los releases. Se buscan aquí
 
 | Plataforma | Archivo | Engine | Origen |
 |---|---|---|---|
-| linux | `taurin` (12 MB, stripped) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh` |
+| linux | `taurin` (12 MB, stripped) + `lib/libdav1d.so.7` | wry | choonarine/taurin + parches mvforge (ver `third_party/taurin/README-mvforge.md`), compilado con `scripts/build_taurin_linux.sh`. **v0.16.3: re-vendorizado con el build v0.15.0** (aspect_keeper: ventana anclada al aspecto, resize con geometry hint, fullscreen) — el binario anterior era una build pre-v0.15.0 sin esa función y los releases de juego salían con la ventana fija |
 | linux | `taurin-cef` (772 KB, stripped) | cef | **cefsimple oficial precompilado** de la distribución CEF 158.0.7+g8900448 / Chromium 158.0.8127.108 (canal stable, `linux64`), vendorizado stripped |
 | windows | `taurin.exe` (29 MB) + `WebView2Loader.dll` | wry | choonarine/taurin + parches mvforge, cross-compilado con `scripts/build_taurin_windows.sh` |
 | windows | `taurin-cef.exe` (4.5 MB) | cef | **cefclient oficial precompilado** de la misma distribución CEF (`windows64`, canal stable), vendorizado tal cual |
