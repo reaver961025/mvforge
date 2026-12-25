@@ -46,9 +46,11 @@ GOOS=$GOOS GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$STAGE/mvforge$E
 GOOS=$GOOS GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$STAGE/mvforge-gui$EXE_SFX" ./cmd/mvforge-gui
 
 # --- verificación del runtime: aspect_keeper obligatorio ---
+# (grep sin -q: con pipefail, -q cierra la tubería al primer match y
+# strings muere con SIGPIPE, dando un falso negativo)
 TAURIN="third_party/taurin-bin/$PLAT/taurin$EXE_SFX"
 if [ -f "$TAURIN" ] && command -v strings >/dev/null; then
-  if ! strings -a "$TAURIN" | grep -q 'taurin:aspect'; then
+  if ! strings -a "$TAURIN" | grep 'taurin:aspect' >/dev/null; then
     echo "ERROR: $TAURIN no es el build con aspect_keeper (ventana redimensionable)." >&2
     echo "       El runtime oficial desde v0.16.3 lo exige — ver README.md (estructura de los releases)." >&2
     exit 3
