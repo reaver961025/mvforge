@@ -191,7 +191,9 @@
       Window: win,
       Menu: function () { return { append: () => {}, popup: () => {}, items: [] }; },
       MenuItem: function () { return {}; },
-      App: { quit: () => window.close() },
+      // App.argv: lo lee Utils.isOptionValid (rmmz_core/rpg_core) en cada
+      // arranque; vacío = sin opciones de línea de comandos.
+      App: { quit: () => window.close(), argv: [] },
       Clipboard: { get: () => "", set: () => {} },
       Shell: { openExternal: (u) => console.info("[mvforge-node] openExternal", u) },
     };
@@ -220,6 +222,12 @@
   // some plugins check `typeof require === 'function'` via `require.resolve`
   window.require.cache = cache;
   window.require.resolve = (name) => name;
+
+  // NW.js expone require("nw.gui") COMO el global nw. Sin él,
+  // Utils.isOptionValid (isNwjs() → nw.App.argv) lanza
+  // ReferenceError: nw is not defined en el arranque de cualquier juego
+  // MV/MZ cuyos plugins toquen esa ruta (p.ej. ThroughFailedToLoad).
+  window.nw = window.require("nw.gui");
 
   window.process = makeProcess();
   window.global = window;

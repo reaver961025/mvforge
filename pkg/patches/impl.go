@@ -73,8 +73,8 @@ func nwshimPatch() *Patch {
 	return &Patch{
 		ID:          "nwshim",
 		Name:        "shim require()/process NW.js (capa Node para plugins)",
-		Description: "Define require('fs'/'path'/'nw.gui') y window.process antes que el juego: los plugins NW.js funcionan sin guards. En cef, fs de lectura real vía file:// y escritura persistida en el perfil; en wry la capa nativa node_compat de taurin manda y el shim cede. v2.1: fallback de audio — un XHR a un SE/BGM ausente del proyecto responde 200 con un OGG silencioso embebido (sin overlay de Loading Error con Retry).",
-		Version:     "2.1.0",
+		Description: "Define require('fs'/'path'/'nw.gui') y window.process antes que el juego: los plugins NW.js funcionan sin guards. En cef, fs de lectura real vía file:// y escritura persistida en el perfil; en wry la capa nativa node_compat de taurin manda y el shim cede. v2.3: el global nw se garantiza SIEMPRE — si el runtime wry ya definió require (nwshim cede) pero no expuso window.nw, se expone desde el require existente; NW.js real hace lo mismo. v2.1: fallback de audio — un XHR a un SE/BGM ausente del proyecto responde 200 con un OGG silencioso embebido (sin overlay de Loading Error con Retry).",
+		Version:     "2.3.0",
 		AlwaysOn:    true,
 		Apply: func(root string) (bool, error) {
 			return injectHeadScript(root, "mvforge-nwshim", mustRead("nwshim.js"))

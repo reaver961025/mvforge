@@ -1,4 +1,4 @@
-// nwshim.js v2.1 — paridad NW.js/Node para el runtime cef (mvforge).
+// nwshim.js v2.3 — paridad NW.js/Node para el runtime cef (mvforge).
 //
 // cefsimple no tiene proceso nativo: no puede registrarse el comando
 // mvforge_error_log ni un fs real. Esta capa, inyectada en <head> antes de
@@ -20,6 +20,24 @@
 // idempotencia: marcador window.__MVFORGE_NODE__.
 (function () {
   "use strict";
+  // v2.3: en el runtime wry el node_compat del taurin ya definió
+  // require/process (__MVFORGE_NODE__ presente) y este shim cedía — pero
+  // ese node_compat (taurin ≤ v0.16.1) no expone el global nw, así que
+  // Utils.isOptionValid (nw.App.argv) reventaba con ReferenceError.
+  // La guard de abajo salta la instalación completa, pero el global nw se
+  // garantiza SIEMPRE: si falta, se expone desde el require existente y se
+  // completa App.argv si el runtime no lo trae (binarios taurin viejos).
+  if (typeof window.require === "function") {
+    try {
+      if (typeof window.nw === "undefined") {
+        window.nw = window.require("nw.gui");
+      }
+      if (window.nw && window.nw.App &&
+          !Array.isArray(window.nw.App.argv)) {
+        window.nw.App.argv = [];
+      }
+    } catch (e) { /* noop */ }
+  }
   if (typeof window.__MVFORGE_NODE__ !== "undefined") { return; }
   window.__MVFORGE_NODE__ = { calls: 0, mode: "cef-nwshim" };
 
